@@ -341,11 +341,10 @@ class FoldersController {
                 throw new AppError(MISSING_REQUIRED_PARAMETER);
             }
 
-            let folder;
-            try {
-                folder = await this.folders.getFolderById(folderId);
-            } catch {
+            if (!/^[a-f\d]{24}$/i.test(folderId)) {
                 throw new AppError(FOLDER_NOT_FOUND);
+            }
+            const folder = await this.folders.getFolderById(folderId);
             }
             // getFolderById returns (not throws) an Error when the folder is missing
             if (!folder || folder instanceof Error) {
