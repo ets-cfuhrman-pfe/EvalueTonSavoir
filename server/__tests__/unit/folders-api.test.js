@@ -611,15 +611,17 @@ describe("Folders API Integration Tests", () => {
     });
 
     describe("GET /api/folder/getShare/:folderId", () => {
+        const folderId = "507f1f77bcf86cd799439011";
+
         it("returns folder title and quiz titles (no content) to any authenticated teacher", async () => {
-            mockFoldersModel.getFolderById.mockResolvedValue({ _id: "f1", title: "Physique", userId: "someoneElse" });
+            mockFoldersModel.getFolderById.mockResolvedValue({ _id: folderId, title: "Physique", userId: "someoneElse" });
             mockFoldersModel.getContent.mockResolvedValue([
                 { _id: "q1", title: "Quiz 1", content: ["secret question"] },
                 { _id: "q2", title: "Quiz 2", content: [] },
             ]);
 
             const response = await request(app)
-                .get("/api/folder/getShare/f1")
+                .get(`/api/folder/getShare/${folderId}`)
                 .set("Authorization", `Bearer ${authToken}`)
                 .expect(200);
 
@@ -633,11 +635,11 @@ describe("Folders API Integration Tests", () => {
         });
 
         it("flags isOwner when the requester owns the folder", async () => {
-            mockFoldersModel.getFolderById.mockResolvedValue({ _id: "f1", title: "Mine", userId: "user123" });
+            mockFoldersModel.getFolderById.mockResolvedValue({ _id: folderId, title: "Mine", userId: "user123" });
             mockFoldersModel.getContent.mockResolvedValue([]);
 
             const response = await request(app)
-                .get("/api/folder/getShare/f1")
+                .get(`/api/folder/getShare/${folderId}`)
                 .set("Authorization", `Bearer ${authToken}`)
                 .expect(200);
 
@@ -646,25 +648,25 @@ describe("Folders API Integration Tests", () => {
         });
 
         it("returns 404 when the model returns an Error for a missing folder", async () => {
-            mockFoldersModel.getFolderById.mockResolvedValue(new Error("Folder f1 not found"));
+            mockFoldersModel.getFolderById.mockResolvedValue(new Error(`Folder ${folderId} not found`));
 
             await request(app)
-                .get("/api/folder/getShare/f1")
+                .get(`/api/folder/getShare/${folderId}`)
                 .set("Authorization", `Bearer ${authToken}`)
                 .expect(404);
         });
 
-        it("returns 404 when the folder id is malformed (model throws)", async () => {
-            mockFoldersModel.getFolderById.mockRejectedValue(new Error("input must be a 24 character hex string"));
-
+        it("returns 404 before looking up a malformed folder id", async () => {
             await request(app)
                 .get("/api/folder/getShare/not-an-id")
                 .set("Authorization", `Bearer ${authToken}`)
                 .expect(404);
+
+            expect(mockFoldersModel.getFolderById).not.toHaveBeenCalled();
         });
 
         it("returns 401 without a token", async () => {
-            await request(app).get("/api/folder/getShare/f1").expect(401);
+            await request(app).get(`/api/folder/getShare/${folderId}`).expect(401);
         });
     });
 

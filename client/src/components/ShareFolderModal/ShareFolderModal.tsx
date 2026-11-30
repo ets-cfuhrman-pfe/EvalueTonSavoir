@@ -145,7 +145,6 @@ const ShareFolderModal: React.FC<ShareFolderModalProps> = ({ open, folder, onClo
     };
 
     const isEmpty = !loading && !error && quizzes.length === 0;
-    const actionsDisabled = loading || !!error || quizzes.length === 0;
 
     const folderActions = [
         {
@@ -253,7 +252,7 @@ const ShareFolderModal: React.FC<ShareFolderModalProps> = ({ open, folder, onClo
                             key={action.key}
                             startIcon={action.icon}
                             onClick={action.onClick}
-disabled={loading || !!error || (quizzes.length === 0 && action.key !== 'link')}
+                            disabled={loading || !!error || (isEmpty && action.key !== 'link')}
                             variant="outlined"
                             sx={{
                                 justifyContent: 'flex-start',

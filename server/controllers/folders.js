@@ -345,7 +345,7 @@ class FoldersController {
                 throw new AppError(FOLDER_NOT_FOUND);
             }
             const folder = await this.folders.getFolderById(folderId);
-            }
+
             // getFolderById returns (not throws) an Error when the folder is missing
             if (!folder || folder instanceof Error) {
                 throw new AppError(FOLDER_NOT_FOUND);

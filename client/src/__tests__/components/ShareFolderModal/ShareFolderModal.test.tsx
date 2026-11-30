@@ -92,12 +92,12 @@ describe('ShareFolderModal', () => {
             expect(zipButton()).toBeEnabled();
         });
 
-        it('shows empty state and disables every share action when folder has no quizzes', async () => {
+        it('shows empty state and keeps the folder link available when the folder has no quizzes', async () => {
             (ApiService.getFolderContent as jest.Mock).mockResolvedValue([]);
             renderModal();
             await waitFor(() => expect(screen.getByText(/ce dossier ne contient aucun quiz/i)).toBeInTheDocument());
             expect(listButton()).toBeDisabled();
-            expect(folderLinkButton()).toBeDisabled();
+            expect(folderLinkButton()).toBeEnabled();
             expect(zipButton()).toBeDisabled();
         });
 
