@@ -79,18 +79,27 @@ const setupWebsocket = (io) => {
       }
     });
 
-    socket.on("next-question", ({ roomName, question }) => {
+    function quizAudience(roomName, recipientId) {
+      if (recipientId === undefined) return socket.to(roomName);
+
+      const members = io.sockets.adapter.rooms.get(roomName);
+      if (members?.has(socket.id) && members.has(recipientId)) {
+        return io.sockets.sockets.get(recipientId);
+      }
+    }
+
+    socket.on("next-question", ({ roomName, question, recipientId }) => {
       logger.info("Next question", { roomName, questionId: question?.id, socketId: socket.id });
       logger.debug("Broadcasting question", { question });
-      socket.to(roomName).emit("next-question", question);
+      quizAudience(roomName, recipientId)?.emit("next-question", question);
     });
 
-    socket.on("launch-teacher-mode", ({ roomName, questions, quizTitle }) => {
-      socket.to(roomName).emit("launch-teacher-mode", { questions, quizTitle });
+    socket.on("launch-teacher-mode", ({ roomName, questions, quizTitle, launchId, recipientId }) => {
+      quizAudience(roomName, recipientId)?.emit("launch-teacher-mode", { questions, quizTitle, launchId });
     });
 
-    socket.on("launch-student-mode", ({ roomName, questions, quizTitle }) => {
-      socket.to(roomName).emit("launch-student-mode", { questions, quizTitle });
+    socket.on("launch-student-mode", ({ roomName, questions, quizTitle, launchId, recipientId }) => {
+      quizAudience(roomName, recipientId)?.emit("launch-student-mode", { questions, quizTitle, launchId });
     });
 
     socket.on("end-quiz", ({ roomName }) => {

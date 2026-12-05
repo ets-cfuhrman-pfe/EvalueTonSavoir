@@ -6,7 +6,7 @@ import { useBeforeUnload, useSearchParams, useNavigate } from 'react-router-dom'
 
 import StudentModeQuizV2 from 'src/components/StudentModeQuiz/StudentModeQuizV2';
 import TeacherModeQuizV2 from 'src/components/TeacherModeQuiz/TeacherModeQuizV2';
-import webSocketService, { AnswerSubmissionToBackendType } from '../../../services/WebsocketService';
+import webSocketService, { AnswerSubmissionToBackendType, QuizLaunch } from '../../../services/WebsocketService';
 import DisconnectButton from 'src/components/DisconnectButton/DisconnectButton';
 
 import '../../../styles/main.scss';
@@ -41,6 +41,7 @@ const JoinRoomV2: React.FC = () => {
     const [quizCompleted, setQuizCompleted] = useState(false);
     const [quizTitle, setQuizTitle] = useState<string>('Quiz');
     const disconnectingRef = React.useRef(false);
+    const activeLaunchId = React.useRef<string>();
 
     useEffect(() => {
         const roomFromUrl = searchParams.get('roomName');
@@ -152,6 +153,7 @@ const JoinRoomV2: React.FC = () => {
             setIsWaitingForTeacher(false);
             setQuizMode('');
             setQuestions([]);
+            activeLaunchId.current = undefined;
             setAnswers([]);
             setQuizCompleted(false);
             clearCurrentRoomName();
@@ -182,21 +184,17 @@ const JoinRoomV2: React.FC = () => {
             setIsWaitingForTeacher(false);
             setQuestion(question);
         });
-        socket.on('launch-teacher-mode', ({ questions, quizTitle }: { questions: QuestionType[], quizTitle: string }) => {
-            setQuizMode('teacher');
-            setIsWaitingForTeacher(true);
-            setQuestions([]);  
+        const startQuiz = (mode: 'teacher' | 'student', { questions, quizTitle, launchId }: QuizLaunch) => {
+            if (launchId && launchId === activeLaunchId.current) return;
+            activeLaunchId.current = launchId;
+            setQuizMode(mode);
+            setIsWaitingForTeacher(mode === 'teacher');
             setQuestions(questions);
+            setQuestion(mode === 'student' ? questions[0] : undefined);
             setQuizTitle(quizTitle);
-        });
-        socket.on('launch-student-mode', ({ questions, quizTitle }: { questions: QuestionType[], quizTitle: string }) => {
-            setQuizMode('student');
-            setIsWaitingForTeacher(false);
-            setQuestions([]);  // clear out from last time (in case quiz is repeated)
-            setQuestions(questions);
-            setQuestion(questions[0]);
-            setQuizTitle(quizTitle);
-        });
+        };
+        socket.on('launch-teacher-mode', (launch: QuizLaunch) => startQuiz('teacher', launch));
+        socket.on('launch-student-mode', (launch: QuizLaunch) => startQuiz('student', launch));
         socket.on('end-quiz', () => {
             disconnect();
         });

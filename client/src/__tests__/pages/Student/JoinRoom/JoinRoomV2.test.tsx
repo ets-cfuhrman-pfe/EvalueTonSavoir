@@ -157,6 +157,8 @@ describe('JoinRoomV2 Component', () => {
   });
 
   describe('when a late join replays the teacher-mode launch', () => {
+    let launch: (launchId: string) => void;
+
     beforeEach(() => {
       render(<MemoryRouter><JoinRoomV2 /></MemoryRouter>);
       fireEvent.change(screen.getByTestId('input-Nom de la salle'), { target: { value: 'ROOM1' } });
@@ -166,20 +168,21 @@ describe('JoinRoomV2 Component', () => {
         const handler = mockSocket.on.mock.calls.find(([name]) => name === event)?.[1];
         act(() => handler(payload));
       };
-      const quiz = () => ({
+      const quiz = (launchId: string) => ({
+        launchId,
         quizTitle: 'Live quiz',
         questions: ['Two plus two is four. {TRUE}', 'Three is even. {FALSE}'].map((gift, index) => ({
           question: { ...parse(gift)[0], id: String(index + 1) },
         })),
       });
-      const launch = () => {
-        const payload = quiz();
+      launch = (launchId) => {
+        const payload = quiz(launchId);
         receive('launch-teacher-mode', payload);
         receive('next-question', payload.questions[0]);
       };
 
       receive('join-success', 'ROOM1');
-      launch();
+      launch('first-launch');
       fireEvent.click(screen.getByRole('button', { name: 'Vrai' }));
       fireEvent.click(screen.getByRole('button', { name: 'Répondre' }));
       expect(webSocketService.submitAnswer).toHaveBeenCalledWith({
@@ -187,12 +190,17 @@ describe('JoinRoomV2 Component', () => {
       });
       expect(screen.getByTestId('waiting-for-next-question')).toBeVisible();
 
-      // Socket.IO deserializes each launch into fresh question objects.
-      launch();
     });
 
-    test.failing('keeps the answer submitted after the replay (A4)', () => {
+    test('keeps the answer submitted after the replay (A4)', () => {
+      // Socket.IO deserializes each launch into fresh question objects.
+      launch('first-launch');
       expect(screen.getByTestId('waiting-for-next-question')).toBeVisible();
+    });
+
+    test('starts with an empty answer when the teacher launches a new quiz', () => {
+      launch('second-launch');
+      expect(screen.getByRole('button', { name: 'Répondre' })).toBeDisabled();
     });
   });
 });

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Socket } from 'socket.io-client';
 import { BaseQuestion, parse, Question } from 'gift-pegjs';
+import { v4 as uuidv4 } from 'uuid';
 import LiveResultsComponent from 'src/components/LiveResults/LiveResultsV2';
 import webSocketService, {
     AnswerReceptionFromBackendType
@@ -56,7 +57,8 @@ const ManageRoomV2: React.FC = () => {
     const [currentQuestion, setCurrentQuestion] = useState<QuestionType | undefined>(undefined);
     const [quizStarted, setQuizStarted] = useState<boolean>(false);
     const [formattedRoomName, setFormattedRoomName] = useState('');
-    const [newlyConnectedUser, setNewlyConnectedUser] = useState<Student | null>(null);
+    const [pendingStudentIds, setPendingStudentIds] = useState<string[]>([]);
+    const launchId = useRef<string>();
     const [showQrModal, setShowQrModal] = useState(false);
     const [showFinishConfirm, setShowFinishConfirm] = useState(false);
     const [copied, setCopied] = useState(false);
@@ -80,36 +82,32 @@ const ManageRoomV2: React.FC = () => {
         });
     };
 
-    // Handle the newly connected user in useEffect, because it needs state info
-    // not available in the socket.on() callback
     useEffect(() => {
-        if (newlyConnectedUser) {
-            // console.log(`Handling newly connected user: ${newlyConnectedUser.name}`);
+        if (!pendingStudentIds.length) return;
 
-            // only send nextQuestion if the quiz has started
-            if (!quizStarted) {
-                // console.log(`!quizStarted: returning.... `);
-                return;
+        // Students already present when a quiz starts receive the initial room-wide launch.
+        if (quizStarted && quizQuestions && currentQuestion) {
+            for (const recipientId of pendingStudentIds) {
+                if (quizMode === 'teacher') {
+                    webSocketService.nextQuestion({
+                        roomName: formattedRoomName,
+                        questions: quizQuestions,
+                        questionIndex: Number(currentQuestion.question.id) - 1,
+                        isLaunch: true,
+                        quizTitle: quiz?.title,
+                        launchId: launchId.current,
+                        recipientId,
+                    });
+                } else {
+                    webSocketService.launchStudentModeQuiz(formattedRoomName, quizQuestions, quiz?.title, {
+                        launchId: launchId.current,
+                        recipientId,
+                    });
+                }
             }
-
-            if (quizMode === 'teacher') {
-                webSocketService.nextQuestion({
-                    roomName: formattedRoomName,
-                    questions: quizQuestions,
-                    questionIndex: Number(currentQuestion?.question.id) - 1,
-                    isLaunch: true, // started late
-                    quizTitle: quiz?.title
-                });
-            } else if (quizMode === 'student') {
-                webSocketService.launchStudentModeQuiz(formattedRoomName, quizQuestions, quiz?.title);
-            } else {
-                console.error('Invalid quiz mode:', quizMode);
-            }
-
-            // Reset the newly connected user state
-            setNewlyConnectedUser(null);
         }
-    }, [newlyConnectedUser]);
+        setPendingStudentIds(ids => ids.slice(pendingStudentIds.length));
+    }, [pendingStudentIds, quizStarted, quizQuestions, currentQuestion, quizMode, formattedRoomName, quiz?.title]);
 
     useEffect(() => {
         const verifyLogin = async () => {
@@ -229,7 +227,7 @@ const ManageRoomV2: React.FC = () => {
             // Mark new student as connected
             const newStudent = { ...student, isConnected: true };
             setStudents((prev) => [...prev, newStudent]);
-            setNewlyConnectedUser(newStudent);
+            setPendingStudentIds(ids => [...ids, newStudent.id]);
         });
 
         socket.on('create-failure', (message: string) => {
@@ -398,7 +396,8 @@ const ManageRoomV2: React.FC = () => {
             questions: quizQuestions,
             questionIndex: 0,
             isLaunch: true,
-            quizTitle: quiz?.title
+            quizTitle: quiz?.title,
+            launchId: launchId.current,
         });
     };
 
@@ -414,7 +413,7 @@ const ManageRoomV2: React.FC = () => {
         // Set the first question as current question so it displays in student mode
         setShowCorrectAnswers(false);
         setCurrentQuestion(quizQuestions[0]);
-        webSocketService.launchStudentModeQuiz(formattedRoomName, quizQuestions, quiz?.title);
+        webSocketService.launchStudentModeQuiz(formattedRoomName, quizQuestions, quiz?.title, { launchId: launchId.current });
     };
 
     const launchQuiz = () => {
@@ -425,6 +424,7 @@ const ManageRoomV2: React.FC = () => {
             );
             return;
         }
+        launchId.current = uuidv4();
         // console.log(`Launching quiz in ${quizMode} mode...`);
         switch (quizMode) {
             case 'student':

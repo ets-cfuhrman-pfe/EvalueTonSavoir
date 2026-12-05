@@ -3,7 +3,11 @@ import { expect, test as base, type Page } from '@playwright/test';
 import { loginAsTeacher } from './helpers';
 
 const firstQuestion = 'Two plus two is four.';
-const submittedMessage = 'Réponse soumise ! En attente de la question suivante.';
+const submittedMessages = {
+    teacher: 'Réponse soumise ! En attente de la question suivante.',
+    student: 'Réponse correcte',
+};
+type QuizPace = keyof typeof submittedMessages;
 
 const test = base.extend<{ liveQuiz: { path: string; room: string; roomId: string } }>({
     liveQuiz: async ({ page }, use) => {
@@ -66,16 +70,17 @@ function receivedSocketFrames(page: Page) {
     return frames;
 }
 
-async function openRoom(page: Page, { path, roomId }: { path: string; roomId: string }) {
+async function openRoom(page: Page, { path, roomId }: { path: string; roomId: string }, pace: QuizPace = 'teacher') {
     await page.goto(path);
     const roomSelect = page.getByLabel('Choisir une salle existante:');
     await roomSelect.selectOption(roomId);
+    if (pace === 'student') await page.getByRole('radio', { name: /Rythme de l'étudiant/ }).check();
     await page.getByRole('button', { name: 'Lancer le quiz', exact: true }).first().click();
 }
 
-async function startRoom(page: Page, quiz: { path: string; room: string; roomId: string }) {
+async function startRoom(page: Page, quiz: { path: string; room: string; roomId: string }, pace?: QuizPace) {
     const frames = receivedSocketFrames(page);
-    await openRoom(page, quiz);
+    await openRoom(page, quiz, pace);
     await expect.poll(() => frames).toContain(`42["create-success","${quiz.room}"]`);
     return frames;
 }
@@ -87,38 +92,36 @@ async function joinAsStudent(page: Page, room: string, name: string) {
     await expect(page.getByText(firstQuestion, { exact: true })).toBeVisible();
 }
 
-test('late join preserves an earlier student’s submitted answer (A4)', async ({ page, browser, baseURL, liveQuiz }) => {
-    const firstStudent = await browser.newPage({ baseURL });
-    const lateStudent = await browser.newPage({ baseURL });
-    try {
-        await startRoom(page, liveQuiz);
-        await joinAsStudent(firstStudent, liveQuiz.room, 'FirstStudent');
-        await firstStudent.getByRole('button', { name: 'Vrai', exact: true }).click();
-        await firstStudent.getByRole('button', { name: 'Répondre', exact: true }).click();
-        const submitted = firstStudent.getByText(submittedMessage, { exact: true });
-        await expect(submitted).toBeVisible();
-        await expect(page.getByText('1 / 1 ont répondu', { exact: true })).toBeVisible();
+for (const pace of ['teacher', 'student'] as const) {
+    test(`late join preserves an earlier student’s answer in ${pace}-paced mode (A4)`, async ({ page, browser, baseURL, liveQuiz }) => {
+        const firstStudent = await browser.newPage({ baseURL });
+        const lateStudent = await browser.newPage({ baseURL });
+        try {
+            await startRoom(page, liveQuiz, pace);
+            await expect(page.getByText(firstQuestion, { exact: true })).toBeVisible();
+            const firstStudentFrames = receivedSocketFrames(firstStudent);
+            const launchFrames = () => firstStudentFrames.filter(frame =>
+                frame.startsWith(`42["launch-${pace}-mode",`) || frame.startsWith('42["next-question",')
+            );
+            await joinAsStudent(firstStudent, liveQuiz.room, 'FirstStudent');
+            await firstStudent.getByRole('button', { name: 'Vrai', exact: true }).click();
+            await firstStudent.getByRole('button', { name: 'Répondre', exact: true }).click();
+            const submitted = firstStudent.getByText(submittedMessages[pace], { exact: true });
+            await expect(submitted).toBeVisible();
+            await expect(page.getByText('1 / 1 ont répondu', { exact: true })).toBeVisible();
+            const initialFrames = launchFrames();
+            expect(initialFrames).toHaveLength(pace === 'teacher' ? 2 : 1);
 
-        await joinAsStudent(lateStudent, liveQuiz.room, 'LateStudent');
-        const teacherCount = page.getByText('1 / 2 ont répondu', { exact: true });
-        await expect(teacherCount).toBeVisible();
-        // Let the first student's browser render any updates sent during the late join.
-        await firstStudent.evaluate(() => new Promise<void>(resolve => {
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }));
-        const answerForm = firstStudent.getByRole('button', { name: 'Répondre', exact: true });
-        await expect(submitted.or(answerForm)).toBeVisible();
-        await test.info().attach('State after the late join', {
-            body: `Teacher: ${await teacherCount.innerText()}\nFirst student's answer form visible: ${await answerForm.isVisible()}`,
-            contentType: 'text/plain',
-        });
-
-        test.fail(true, 'A4: the student returns to the answer form after a late join');
-        await expect(submitted).toBeVisible({ timeout: 2_000 });
-    } finally {
-        await Promise.all([firstStudent.close(), lateStudent.close()]);
-    }
-});
+            await joinAsStudent(lateStudent, liveQuiz.room, 'LateStudent');
+            await expect(page.getByText('1 / 2 ont répondu', { exact: true })).toBeVisible();
+            await expect(submitted).toBeVisible();
+            await expect(firstStudent.getByRole('button', { name: 'Répondre', exact: true })).toBeHidden();
+            expect(launchFrames(), 'Existing students receive no additional launch or question packets').toEqual(initialFrames);
+        } finally {
+            await Promise.all([firstStudent.close(), lateStudent.close()]);
+        }
+    });
+}
 
 test('teacher can re-enter the same live room after closing their tab (A4)', async ({ page, browser, baseURL, liveQuiz }) => {
     const student = await browser.newPage({ baseURL });
