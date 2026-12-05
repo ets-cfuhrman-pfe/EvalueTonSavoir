@@ -1,6 +1,6 @@
 import React from 'react';
 import { useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useMatch } from 'react-router-dom';
 
 // Page main
 import Home from './pages/Home/Home';
@@ -43,7 +43,9 @@ const App: React.FC = () => {
     const [isTeacherAuthenticated, setIsTeacherAuthenticated] = useState(ApiService.isLoggedInTeacher());
     const [isAdmin, setIsAdmin] = useState(ApiService.isAdmin());
     const [isRoomRequireAuthentication, setRoomsRequireAuth] = useState(null);
+    const [headerRoomSlot, setHeaderRoomSlot] = useState<HTMLDivElement | null>(null);
     const location = useLocation();
+    const isTeacherDashboard = useMatch('/teacher/dashboard');
 
     // Check login status every time the route changes
     useEffect(() => {
@@ -76,6 +78,7 @@ const App: React.FC = () => {
                 isTeacherAuthenticated={isTeacherAuthenticated} 
                 isAdmin={isAdmin}
                 handleLogout={handleLogout}
+                roomSlotRef={isTeacherAuthenticated && isTeacherDashboard ? setHeaderRoomSlot : undefined}
             />
             <div className="content">
                 <div className="app">
@@ -90,7 +93,7 @@ const App: React.FC = () => {
                             {/* Pages espace enseignant */}
                         <Route
                             path="/teacher/dashboard"
-                            element={isTeacherAuthenticated ? <DashboardV2 /> : <Navigate to="/login" />}
+                            element={isTeacherAuthenticated ? <DashboardV2 headerRoomSlot={headerRoomSlot} /> : <Navigate to="/login" />}
                         />
                         <Route
                             path="/teacher/share/:id"

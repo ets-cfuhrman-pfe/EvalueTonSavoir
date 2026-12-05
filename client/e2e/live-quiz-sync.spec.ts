@@ -225,6 +225,15 @@ test('teacher switches between two live rooms and waiting students enter the nex
         ]);
         for (const student of [studentA, studentB]) await expect(student.getByText(waitingText)).toBeVisible();
         await page.reload();
+        const navigation = page.locator('nav.navbar');
+        const dashboardHeader = page.getByRole('region', { name: 'Tableau de bord', exact: true });
+        await expect(navigation.getByTestId('room-select-display')).toBeVisible();
+        await expect(dashboardHeader.getByRole('button', { name: 'Nouveau quiz' })).toBeVisible();
+        await expect(dashboardHeader.getByRole('button', { name: 'Importer' })).toBeVisible();
+        await test.info().attach('Dashboard header layout', { body: await page.screenshot(), contentType: 'image/png' });
+        await dashboardHeader.getByRole('button', { name: 'Rechercher un quiz' }).click();
+        await expect(dashboardHeader.getByPlaceholder('Rechercher un quiz')).toBeFocused();
+        await dashboardHeader.getByRole('button', { name: 'Fermer la recherche' }).click();
         await expect(roomRow(liveQuiz.room)).toContainText('1 en salle d’attente');
 
         await switchRoom(page, liveQuiz.room);

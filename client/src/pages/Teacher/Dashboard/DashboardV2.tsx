@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { parse } from 'gift-pegjs';
 
 import Template from 'src/components/GiftTemplate/templates';
@@ -52,18 +53,17 @@ import {
     ExpandLess,
     ArrowForward,
     Check,
-    Close
+    Close,
+    MeetingRoom
 } from '@mui/icons-material';
 
-const DashboardV2: React.FC = () => {
+const DashboardV2: React.FC<{ headerRoomSlot?: HTMLDivElement | null }> = ({ headerRoomSlot }) => {
     const navigate = useNavigate();
     const [quizzes, setQuizzes] = useState<QuizType[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [showImportModal, setShowImportModal] = useState<boolean>(false);
     const [folders, setFolders] = useState<FolderType[]>([]);
     const [selectedFolderId, setSelectedFolderId] = useState<string>('');
-
-    const [isSearchVisible, setIsSearchVisible] = useState(false);
 
     const [showErrorDialog, setShowErrorDialog] = useState(false);
     const [openAddFolderDialog, setOpenAddFolderDialog] = useState(false);
@@ -157,10 +157,6 @@ const DashboardV2: React.FC = () => {
     };
 
     // Search handlers
-    const toggleSearchVisibility = () => {
-        setIsSearchVisible(!isSearchVisible);
-    };
-
     const handleSearch = (event: React.ChangeEvent<HTMLInputElement>) => {
         setSearchTerm(event.target.value);
     };
@@ -583,57 +579,162 @@ const DashboardV2: React.FC = () => {
         fetchQuizzesForFolder();
     }, [selectedFolderId, folders]);
 
+    const roomPicker = (
+        <div className="d-flex align-items-center" data-testid="room-select-container">
+            <FormControl size="small" sx={{ maxWidth: { xs: 140, sm: 220 } }}>
+                <Select
+                    id="room-select"
+                    data-testid="room-select"
+                    aria-label="Salle"
+                    SelectDisplayProps={{ 'data-testid': 'room-select-display' } as React.HTMLAttributes<HTMLDivElement>}
+                    value={selectedRoomId}
+                    onChange={(e) => selectRoom(e.target.value)}
+                    displayEmpty
+                    className="bg-white"
+                    sx={{
+                        color: 'primary.main',
+                        fontWeight: 700,
+                        fontSize: '0.875rem',
+                        borderRadius: '0.25rem',
+                        minHeight: '31px',
+                        '& .MuiOutlinedInput-notchedOutline': {
+                            borderColor: 'primary.main',
+                        },
+                        '&:hover .MuiOutlinedInput-notchedOutline': {
+                            borderColor: 'primary.main',
+                        },
+                        '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                            borderColor: 'primary.main',
+                            borderWidth: 1,
+                        },
+                        '& .MuiSelect-icon': {
+                            color: 'primary.main',
+                        },
+                        '& .MuiSelect-select': {
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            py: '0.25rem',
+                            pl: '0.5rem',
+                            pr: '1.75rem !important',
+                        },
+                    }}
+                    renderValue={(selected) => {
+                        const roomIcon = <MeetingRoom fontSize="small" aria-hidden="true" />;
+                        if (!selected) {
+                            return (
+                                <>
+                                    {roomIcon}
+                                    <em className="text-muted fw-normal">Aucune salle</em>
+                                </>
+                            );
+                        }
+                        const room = rooms.find((r) => r._id === selected);
+                        return (
+                            <>
+                                {roomIcon}
+                                <span className={roomStatuses[selected]?.quizId ? 'text-success' : undefined}>{room?.title}</span>
+                            </>
+                        );
+                    }}
+                >
+                    <MenuItem value="">
+                        <em>Aucune salle sélectionnée</em>
+                    </MenuItem>
+                    {sortRooms(rooms).map((room) => (
+                        <MenuItem
+                            key={room._id}
+                            value={room._id}
+                            onClick={() => { if (roomStatuses[room._id]?.quizId) openRoom(room._id); }}
+                        >
+                            {room.title}{' '}
+                            <span className={`ms-3 small ${roomStatuses[room._id]?.quizId ? 'text-success' : 'text-muted'}`}>
+                                {roomStatuses[room._id]?.quizId ? 'En cours' : 'En attente'}
+                            </span>
+                        </MenuItem>
+                    ))}
+                </Select>
+            </FormControl>
+        </div>
+    );
+
     return (
         <div className="content-container">
             <div className="w-100 p-0 content-full-width">
-                {/* Top Dashboard Header */}
-                <div className="bg-white border-bottom shadow-sm">
-                    <div className="container-fluid px-2 py-4 content-full-width">
-                        <div className="d-flex justify-content-between align-items-center">
-                            <div>
-                                <h1 className="h3 mb-0 ms-3 text-dark fw-bold">Tableau de bord</h1>
-                            </div>
-                            <div className="d-flex align-items-center gap-2 px-4" data-testid="room-select-container">
-                                <span className="h5 fw-bold" id="dashboard-room-label">Salle :</span>
-                                <FormControl size="small" className="pb-2">
-                                    <Select
-                                        id="room-select"
-                                        labelId="dashboard-room-label"
-                                        data-testid="room-select"
-                                        SelectDisplayProps={{ 'data-testid': 'room-select-display' } as React.HTMLAttributes<HTMLDivElement>}
-                                        value={selectedRoomId}
-                                        onChange={(e) => selectRoom(e.target.value)}
-                                        displayEmpty
-                                        className="bg-white"                            
-                                        renderValue={(selected) => {
-                                            if (!selected) {
-                                                return <em className="text-muted">Aucune salle</em>;
-                                            }
-                                            const room = rooms.find((r) => r._id === selected);
-                                            return <span className={`fw-bold${roomStatuses[selected]?.quizId ? ' text-success' : ''}`}>{room?.title}</span>;
-                                        }}
-                                    >
-                                        <MenuItem value="">
-                                            <em>Aucune salle sélectionnée</em>
-                                        </MenuItem>
-                                        {sortRooms(rooms).map((room) => (
-                                            <MenuItem 
-                                                key={room._id} 
-                                                value={room._id}
-                                                onClick={() => { if (roomStatuses[room._id]?.quizId) openRoom(room._id); }}
-                                            >
-                                                {room.title}{' '}
-                                                <span className={`ms-3 small ${roomStatuses[room._id]?.quizId ? 'text-success' : 'text-muted'}`}>
-                                                    {roomStatuses[room._id]?.quizId ? 'En cours' : 'En attente'}
-                                                </span>
-                                            </MenuItem>
-                                        ))}
-                                    </Select>
-                                </FormControl>
+                {headerRoomSlot && createPortal(roomPicker, headerRoomSlot)}
+                <section className="bg-white border-bottom shadow-sm px-3 py-3" aria-labelledby="teacher-dashboard-title">
+                    <div className="row g-3 align-items-center">
+                        <div className="col-md-4">
+                            <h1 id="teacher-dashboard-title" className="h3 mb-0 text-dark fw-bold">Tableau de bord</h1>
+                        </div>
+                        <div className="col-md-8">
+                            <div className="d-flex justify-content-end align-items-center flex-wrap gap-2">
+                                <TextField
+                                    onChange={handleSearch}
+                                    value={searchTerm}
+                                    placeholder="Rechercher un quiz"
+                                    aria-label="Rechercher un quiz"
+                                    className="rounded"
+                                    sx={{
+                                        width: { xs: 160, sm: 240 },
+                                        '& .MuiOutlinedInput-root': {
+                                            height: 40,
+                                            color: 'primary.main',
+                                            borderRadius: '0.25rem',
+                                            backgroundColor: '#fff',
+                                            '& fieldset': {
+                                                borderColor: 'primary.main',
+                                            },
+                                            '&:hover fieldset': {
+                                                borderColor: 'primary.main',
+                                            },
+                                            '&.Mui-focused fieldset': {
+                                                borderColor: 'primary.main',
+                                                borderWidth: 1,
+                                            },
+                                        },
+                                        '& .MuiOutlinedInput-input': {
+                                            py: 0,
+                                            fontSize: '0.875rem',
+                                        },
+                                    }}
+                                    slotProps={{
+                                        input: {
+                                            startAdornment: (
+                                                <InputAdornment position="start">
+                                                    <Search fontSize="small" color="primary" />
+                                                </InputAdornment>
+                                            )
+                                        }
+                                    }}
+                                />
+
+                                <Button
+                                    variant="outlined"
+                                    color="primary"
+                                    startIcon={<Add />}
+                                    onClick={handleCreateQuiz}
+                                    className="btn btn-outline-primary rounded px-3 py-1"
+                                    sx={{ height: 40 }}
+                                >
+                                    <span className="fw-bold h6 mb-0">Nouveau quiz</span>
+                                </Button>
+
+                                <Button
+                                    variant="outlined"
+                                    color="primary"
+                                    startIcon={<Upload />}
+                                    onClick={handleOnImport}
+                                    className="btn btn-outline-primary rounded"
+                                    sx={{ height: 40 }}
+                                >
+                                    <span className="fw-bold h6 mb-0">Importer</span>
+                                </Button>
                             </div>
                         </div>
+                        {headerRoomSlot === undefined && <div className="col-12">{roomPicker}</div>}
                     </div>
-                </div>
+                </section>
 
                 {/* Main Layout */}
                 <div className="row g-0 ">
@@ -937,74 +1038,6 @@ const DashboardV2: React.FC = () => {
                     {/* Main Content Area */}
                     <div className="col-lg-8 col-md-7 bg-white shadow-sm">
                         <div className="p-4 h-100">
-                            {/* Search and Action Bar */}
-                            <div className="bg-light rounded-3 shadow-sm p-3 mb-4">
-                                <div className="d-flex justify-content-between align-items-center gap-3">
-                                    <div className="flex-grow-1">
-                                        {!isSearchVisible ? (
-                                            <button
-                                                type="button"
-                                                onClick={toggleSearchVisibility}
-                                                className="btn btn-outline-primary rounded d-flex align-items-center justify-content-center"
-                                                style={{ width: '40px', height: '40px' }}
-                                                data-testid="search-toggle-icon"
-                                            >
-                                                <Search />
-                                            </button>
-                                        ) : (
-                                            <TextField
-                                                onChange={handleSearch}
-                                                value={searchTerm}
-                                                placeholder="Rechercher un quiz"
-                                                fullWidth
-                                                autoFocus
-                                                className="rounded"
-                                                slotProps={{
-                                                    input: {
-                                                        className:
-                                                            'form-control bg-white fw-small',
-                                                        endAdornment: (
-                                                            <InputAdornment position="end">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={toggleSearchVisibility}
-                                                                    className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
-                                                                    data-testid="search-close-icon"
-                                                                >
-                                                                    <Search fontSize="small" />
-                                                                </button>
-                                                            </InputAdornment>
-                                                        )
-                                                    }
-                                                }}
-                                            />
-                                        )}
-                                    </div>
-
-                                    <div className="d-flex gap-2">
-                                        <Button
-                                            variant="outlined"
-                                            color="primary"
-                                            startIcon={<Add />}
-                                            onClick={handleCreateQuiz}
-                                            className="btn btn-outline-primary rounded px-3 py-1"
-                                        >
-                                            <span className="fw-bold h6 mb-0">Nouveau quiz</span>
-                                        </Button>
-
-                                        <Button
-                                            variant="outlined"
-                                            color="primary"
-                                            startIcon={<Upload />}
-                                            onClick={handleOnImport}
-                                            className="btn btn-outline-primary rounded"
-                                        >
-                                            <span className="fw-bold h6 mb-0">Importer</span>
-                                        </Button>
-                                    </div>
-                                </div>
-                            </div>
-
                             {/* Quiz List */}
                             <div className="list">
                                 {Object.keys(quizzesByFolder)

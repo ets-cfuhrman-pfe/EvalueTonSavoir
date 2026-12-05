@@ -683,33 +683,18 @@ describe('DashboardV2 Component', () => {
   });
 
   describe('Search Functionality', () => {
-    test('should toggle search visibility when clicking search icon', async () => {
+    test('should show search input by default', async () => {
       renderComponent();
 
       await waitFor(() => {
-        const searchIcon = screen.getByTestId('search-toggle-icon');
-        fireEvent.click(searchIcon);
+        expect(screen.getByPlaceholderText('Rechercher un quiz')).toBeInTheDocument();
       });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
-      expect(searchInput).toBeInTheDocument();
-
-      // Click the search icon in the input field to hide
-      const closeIcon = screen.getByTestId('search-close-icon');
-      fireEvent.click(closeIcon);
-
-      expect(screen.queryByPlaceholderText('Rechercher un quiz')).not.toBeInTheDocument();
     });
 
     test('should filter quizzes based on search term', async () => {
       renderComponent();
 
-      await waitFor(() => {
-        const searchIcon = screen.getByTestId('SearchIcon');
-        fireEvent.click(searchIcon);
-      });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
+      const searchInput = await screen.findByPlaceholderText('Rechercher un quiz');
       fireEvent.change(searchInput, { target: { value: 'Mathématiques' } });
 
       await waitFor(() => {
@@ -722,12 +707,7 @@ describe('DashboardV2 Component', () => {
     test('should show all quizzes when search term is empty', async () => {
       renderComponent();
 
-      await waitFor(() => {
-        const searchIcon = screen.getByTestId('SearchIcon');
-        fireEvent.click(searchIcon);
-      });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
+      const searchInput = await screen.findByPlaceholderText('Rechercher un quiz');
       fireEvent.change(searchInput, { target: { value: 'Mathématiques' } });
       fireEvent.change(searchInput, { target: { value: '' } });
 
