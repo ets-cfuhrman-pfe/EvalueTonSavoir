@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Socket } from 'socket.io-client';
 import { BaseQuestion, parse, Question } from 'gift-pegjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,6 +7,8 @@ import LiveResultsComponent from 'src/components/LiveResults/LiveResultsV2';
 import webSocketService, {
     AnswerReceptionFromBackendType,
     LiveQuizSnapshot,
+    QuizReplacement,
+    RoomStatus,
 } from '../../../services/WebsocketService';
 import { QuizType } from '../../../Types/QuizType';
 import { ENV_VARIABLES, MAX_PARTICIPANTS } from 'src/constants';
@@ -49,10 +51,14 @@ const isStudentConnected = (student: Student) => student.isConnected !== false;
 const ManageRoomV2: React.FC = () => {
     const navigate = useNavigate();
     const { quizId = '' } = useParams<{ quizId: string }>();
+    const [searchParams] = useSearchParams();
+    const roomToResume = searchParams.get('resumeRoom');
+    const resumeRequested = useRef(false);
     const [socket, setSocket] = useState<Socket | null>(null);
     const [students, setStudents] = useState<Student[]>([]);
     const [quizQuestions, setQuizQuestions] = useState<QuestionType[] | undefined>();
     const [quiz, setQuiz] = useState<QuizType | null>(null);
+    const [liveQuizTitle, setLiveQuizTitle] = useState('');
     const [quizMode, setQuizMode] = useState<'teacher' | 'student'>('teacher');
     const [connectingError, setConnectingError] = useState<string>('');
     const [currentQuestion, setCurrentQuestion] = useState<QuestionType | undefined>(undefined);
@@ -69,13 +75,22 @@ const ManageRoomV2: React.FC = () => {
     // Room selection states
     const [rooms, setRooms] = useState<RoomType[]>([]);
     const [selectedRoomId, setSelectedRoomId] = useState<string>('');
+    const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>({});
+    const [roomStatusReady, setRoomStatusReady] = useState(false);
+    const [launchError, setLaunchError] = useState('');
+    const [replacementTarget, setReplacementTarget] = useState<{ room: RoomType; launchId: string; quizTitle?: string }>();
+    const idleRoom = rooms.find(room => !roomStatuses[room._id]?.quizId);
+    const selectedRoomBusy = Boolean(roomStatuses[selectedRoomId]?.quizId);
+    const launchRoomId = (selectedRoomBusy && idleRoom ? idleRoom._id : selectedRoomId);
 
     const [showQuestions, setShowQuestions] = useState(true);
     const [showResults, setShowResults] = useState(false);
     const [showCorrectAnswers, setShowCorrectAnswers] = useState(false);
     const [showStatistics, setShowStatistics] = useState(false);
 
-    const roomUrl = `${window.location.origin}/student/join-room?roomName=${previewRoomName || formattedRoomName}`;
+    const roomParams = new URLSearchParams({ roomName: previewRoomName || formattedRoomName });
+    if (selectedRoomId) roomParams.set('roomId', selectedRoomId);
+    const roomUrl = `${window.location.origin}/student/join-room?${roomParams}`;
 
     const handleCopy = () => {
         navigator.clipboard.writeText(roomUrl).then(() => {
@@ -115,11 +130,12 @@ const ManageRoomV2: React.FC = () => {
     }, []);
 
     useEffect(() => {
+        if (roomToResume) return;
         if (quizId) {
             const fetchQuiz = async () => {
                 const quiz = await ApiService.getQuiz(quizId);
 
-                if (!quiz) {
+                if (!quiz || typeof quiz === 'string') {
                     alert(
                         `Une erreur est survenue.\n Le quiz ${quizId} n'a pas été trouvé\nVeuillez réessayer plus tard`
                     );
@@ -139,7 +155,7 @@ const ManageRoomV2: React.FC = () => {
             console.error('Quiz ID not provided');
             navigate('/teacher/dashboard');
         }
-    }, [quizId]);
+    }, [quizId, roomToResume]);
 
     // Fetch rooms when component mounts and auto-launch
     useEffect(() => {
@@ -148,6 +164,9 @@ const ManageRoomV2: React.FC = () => {
                 const userRooms = await ApiService.getUserRooms();
                 if (Array.isArray(userRooms)) {
                     setRooms(userRooms);
+                    if (roomToResume && !userRooms.some(room => room._id === roomToResume)) {
+                        setConnectingError('Salle non trouvée.');
+                    }
 
                     // Set default to latest used room
                     const latestRoomId = localStorage.getItem('selectedRoomId');
@@ -162,22 +181,41 @@ const ManageRoomV2: React.FC = () => {
                 } else {
                     console.error('Error fetching rooms:', userRooms);
                     setRooms([]);
+                    if (roomToResume) setConnectingError('Impossible de charger la salle.');
                 }
             } catch (error) {
                 console.error('Error fetching user rooms:', error);
+                if (roomToResume) setConnectingError('Impossible de charger la salle.');
             }
         };
 
         fetchRooms();
-    }, []);
+    }, [roomToResume]);
 
-    const createWebSocketRoom = (room: RoomType) => {
+    useEffect(() => {
+        if (roomToResume || formattedRoomName) return;
+        const token = ApiService.getToken();
+        if (!token) {
+            setRoomStatusReady(true);
+            return;
+        }
+        return webSocketService.watchRooms(ENV_VARIABLES.VITE_BACKEND_URL, token, rooms => {
+            setRoomStatuses(Object.fromEntries(rooms.map(room => [room.roomId, room])));
+            setRoomStatusReady(true);
+        }, room => {
+            setRoomStatuses(previous => ({ ...previous, [room.roomId]: room }));
+        });
+    }, [roomToResume, formattedRoomName]);
+
+    const createWebSocketRoom = (room: RoomType, resumeOnly = false, replacement?: QuizReplacement) => {
         const socket = webSocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL, ApiService.getToken());
         setFormattedRoomName(room.title.toUpperCase());
-        let opened = false;
+        let opened = resumeOnly;
 
         socket.on('connect', () => {
-            webSocketService.createRoom({ roomId: room._id, quizId, resumeOnly: opened });
+            webSocketService.createRoom({ roomId: room._id, quizId, resumeOnly: opened,
+                ...(!opened && replacement ? { replacement } : {}),
+            });
         });
 
         socket.on('create-success', (_roomName: string, snapshot?: LiveQuizSnapshot | null, waitingStudents: Student[] = []) => {
@@ -185,6 +223,7 @@ const ManageRoomV2: React.FC = () => {
             if (snapshot) {
                 launchId.current = snapshot.launchId;
                 liveQuestions.current = snapshot.questions;
+                setLiveQuizTitle(snapshot.quizTitle);
                 setQuizMode(snapshot.mode);
                 setQuizQuestions(snapshot.questions);
                 setCurrentQuestion(snapshot.currentQuestion);
@@ -202,6 +241,7 @@ const ManageRoomV2: React.FC = () => {
             setRoomReady(true);
         });
         socket.on('disconnect', () => setRoomReady(false));
+        socket.on('teacher-quiz-ended', () => navigate('/teacher/dashboard'));
 
         socket.on('connect_error', (error) => {
             setConnectingError('Erreur lors de la connexion... Veuillez réessayer');
@@ -214,7 +254,13 @@ const ManageRoomV2: React.FC = () => {
             setStudents((prev) => [...prev, newStudent]);
         });
 
-        socket.on('create-failure', (message: string) => {
+        socket.on('create-failure', (message: string, reason?: string) => {
+            if (!opened && reason === 'room-busy') {
+                setLaunchError(message);
+                setFormattedRoomName('');
+                setSocket(null);
+                return;
+            }
             setConnectingError(message);
             setSocket(null);
         });
@@ -252,6 +298,15 @@ const ManageRoomV2: React.FC = () => {
     useEffect(() => () => { socket?.disconnect(); }, [socket]);
 
     useEffect(() => {
+        if (!roomToResume || resumeRequested.current) return;
+        const room = rooms.find(candidate => candidate._id === roomToResume);
+        if (!room) return;
+        resumeRequested.current = true;
+        setSelectedRoomId(room._id);
+        createWebSocketRoom(room, true);
+    }, [roomToResume, rooms]);
+
+    useEffect(() => {
         if (roomReady && !quizStarted) launchQuiz();
     }, [roomReady, quizStarted]);
 
@@ -263,7 +318,7 @@ const ManageRoomV2: React.FC = () => {
         if (currentQuestion) showSelectedQuestion(Number(currentQuestion.question.id) - 2);
     };
 
-    const initializeQuizQuestion = () => {
+    const parseQuizQuestions = () => {
         const quizQuestionArray = quiz?.content;
         if (!quizQuestionArray) return null;
         const parsedQuestions = [] as QuestionType[];
@@ -274,9 +329,16 @@ const ManageRoomV2: React.FC = () => {
         });
         if (parsedQuestions.length === 0) return null;
 
-        liveQuestions.current = parsedQuestions;
-        setQuizQuestions(parsedQuestions);
         return parsedQuestions;
+    };
+
+    const initializeQuizQuestion = () => {
+        const questions = parseQuizQuestions();
+        if (questions) {
+            liveQuestions.current = questions;
+            setQuizQuestions(questions);
+        }
+        return questions;
     };
 
     const launchTeacherMode = () => {
@@ -342,7 +404,8 @@ const ManageRoomV2: React.FC = () => {
                 roomName: formattedRoomName,
                 questions: quizQuestions,
                 questionIndex,
-                isLaunch: false
+                isLaunch: false,
+                launchId: launchId.current,
             });
         }
     };
@@ -359,7 +422,7 @@ const ManageRoomV2: React.FC = () => {
             } else {
                 alert('Impossible de confirmer la fin du quiz. Veuillez réessayer.');
             }
-        });
+        }, launchId.current);
     };
 
     const handleFinishCancel = () => {
@@ -371,25 +434,48 @@ const ManageRoomV2: React.FC = () => {
     };
 
     const handleLaunchQuiz = () => {
-        if (!selectedRoomId) {
+        if (!launchRoomId) {
             alert('Veuillez sélectionner une salle');
             return;
         }
 
-        const selectedRoom = rooms.find((room) => room._id === selectedRoomId);
+        const selectedRoom = rooms.find((room) => room._id === launchRoomId);
         if (!selectedRoom) {
             alert('Salle non trouvée');
             return;
         }
 
-        // Store selected room for future use
-        localStorage.setItem('selectedRoomId', selectedRoomId);
+        const active = roomStatuses[selectedRoom._id];
+        if (active?.quizId) {
+            if (active.launchId) setReplacementTarget({ room: selectedRoom, launchId: active.launchId, quizTitle: active.quizTitle });
+            else setLaunchError('Impossible de confirmer le remplacement de ce quiz.');
+            return;
+        }
 
-        // Create WebSocket room and launch quiz immediately
+        localStorage.setItem('selectedRoomId', launchRoomId);
+        setSelectedRoomId(launchRoomId);
         createWebSocketRoom(selectedRoom);
     };
 
-    if (!quiz) {
+    const confirmReplacement = () => {
+        if (!replacementTarget) return;
+        const { room, launchId: expectedLaunchId } = replacementTarget;
+        setReplacementTarget(undefined);
+        if (idleRoom || roomStatuses[room._id]?.launchId !== expectedLaunchId) {
+            setLaunchError('L’état des salles a changé. Vérifiez les salles disponibles avant de relancer le quiz.');
+            return;
+        }
+        try {
+            const questions = parseQuizQuestions();
+            if (!questions) throw new Error('Quiz has no questions');
+            localStorage.setItem('selectedRoomId', room._id);
+            createWebSocketRoom(room, false, { expectedLaunchId, launchId: uuidv4(), mode: quizMode, questions, quizTitle: quiz?.title ?? '' });
+        } catch {
+            setLaunchError('Impossible de lancer ce questionnaire.');
+        }
+    };
+
+    if ((!quiz && !roomToResume) || (roomToResume && !formattedRoomName && !connectingError)) {
         return (
             <div className="d-flex justify-content-center align-items-center vh-100">
                 <LoadingCircle text="Chargement du quiz..." />
@@ -398,7 +484,7 @@ const ManageRoomV2: React.FC = () => {
     }
 
     // Initial quiz launch screen with all options
-    if (!formattedRoomName) {
+    if (!formattedRoomName && !connectingError && quiz) {
         return (
             <div className="content-container manage-room-v2">
                 <div className="container-fluid p-0">
@@ -441,7 +527,7 @@ const ManageRoomV2: React.FC = () => {
                                     <button
                                         className="btn btn-primary w-100 d-flex align-items-center justify-content-center fs-4 mb-4"
                                         onClick={handleLaunchQuiz}
-                                        disabled={!selectedRoomId}
+                                        disabled={!launchRoomId || !roomStatusReady}
                                     >
                                         Lancer le quiz
                                     </button>
@@ -461,8 +547,11 @@ const ManageRoomV2: React.FC = () => {
                                             <select
                                                 id="roomSelect"
                                                 className="form-select"
-                                                value={selectedRoomId}
-                                                onChange={(e) => setSelectedRoomId(e.target.value)}
+                                                value={launchRoomId}
+                                                onChange={(e) => {
+                                                    setSelectedRoomId(e.target.value);
+                                                    setLaunchError('');
+                                                }}
                                             >
                                                 <option value="">
                                                     -- Sélectionner une salle --
@@ -473,12 +562,17 @@ const ManageRoomV2: React.FC = () => {
                                                     </option>
                                                 ) : (
                                                     rooms.map((room) => (
-                                                        <option key={room._id} value={room._id}>
-                                                            {room.title}
+                                                        <option key={room._id} value={room._id} disabled={Boolean(idleRoom && roomStatuses[room._id]?.quizId)}>
+                                                            {room.title}{roomStatuses[room._id]?.quizId ? ' (quiz en cours)' : ''}
                                                         </option>
                                                     ))
                                                 )}
                                             </select>
+                                            {(launchError || selectedRoomBusy) && (
+                                                <p className="text-muted mt-2 mb-0" role="status">
+                                                    {launchError || (idleRoom ? 'Une salle libre a été sélectionnée.' : 'Toutes les salles ont un quiz en cours.')}
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -546,12 +640,12 @@ const ManageRoomV2: React.FC = () => {
                                     <button
                                         className="btn btn-primary w-100 d-flex align-items-center justify-content-center fs-4"
                                         onClick={handleLaunchQuiz}
-                                        disabled={!selectedRoomId}
+                                        disabled={!launchRoomId || !roomStatusReady}
                                     >
                                         Lancer le quiz
                                     </button>
                                 </div>
-                                {!selectedRoomId && (
+                                {!launchRoomId && !selectedRoomBusy && !launchError && (
                                     <div className="alert alert-warning mt-3 mb-0">
                                         <small>
                                             Veuillez sélectionner une salle pour continuer.
@@ -562,6 +656,15 @@ const ManageRoomV2: React.FC = () => {
                         </div>
                     </div>
                 </div>
+
+                <ConfirmDialog
+                    open={Boolean(replacementTarget)}
+                    title="Remplacer le quiz en cours ?"
+                    message={`Le quiz « ${replacementTarget?.quizTitle || 'Quiz en cours'} » sera terminé dans ${replacementTarget?.room.title ?? ''}. Les réponses de cette session seront effacées, puis les élèves accéderont au nouveau quiz.`}
+                    onConfirm={confirmReplacement}
+                    onCancel={() => setReplacementTarget(undefined)}
+                    buttonOrderType="warning"
+                />
 
                 {/* QR Code Modal */}
                 <QRCodeModal
@@ -618,9 +721,9 @@ const ManageRoomV2: React.FC = () => {
                     <div className="manage-room-header">
                         {/* Left: quiz title + live stats */}
                         <Box display="flex" flexDirection="column" gap={0.75}>
-                            {quiz?.title && (
+                            {(liveQuizTitle || quiz?.title) && (
                                 <Typography variant="h5" component="h1" fontWeight="bold" color="primary">
-                                    {quiz.title}
+                                    {liveQuizTitle || quiz?.title}
                                 </Typography>
                             )}
                             <Box display="flex" gap={1} flexWrap="wrap" alignItems="center">
@@ -648,6 +751,9 @@ const ManageRoomV2: React.FC = () => {
 
                         {/* Right: global action buttons */}
                         <Box display="flex" gap={2} alignItems="center">
+                            <Button variant="outlined" startIcon={<ArrowBack />} onClick={handleReturn}>
+                                Tableau de bord
+                            </Button>
                             <Button
                                 variant="contained"
                                 startIcon={<QrCode />}

@@ -104,7 +104,7 @@ describe('JoinRoomV2 Component', () => {
     const joinButton = screen.getByText('Rejoindre');
     fireEvent.click(joinButton);
 
-    expect(webSocketService.joinRoom).toHaveBeenCalledWith('ROOM1', 'TestUser');
+    expect(webSocketService.joinRoom).toHaveBeenCalledWith('ROOM1', 'TestUser', undefined);
 
     // Simulate join success
     const joinSuccessCallback = mockSocket.on.mock.calls.find(call => call[0] === 'join-success')?.[1];
@@ -118,7 +118,7 @@ describe('JoinRoomV2 Component', () => {
     });
   });
 
-  test('should handle "end-quiz" event correctly', async () => {
+  test('returns to the same waiting room when the quiz ends', async () => {
     render(
       <MemoryRouter>
         <JoinRoomV2 />
@@ -150,9 +150,10 @@ describe('JoinRoomV2 Component', () => {
     });
 
     await waitFor(() => {
-      expect(webSocketService.disconnect).toHaveBeenCalled();
-      expect(mockNavigate).toHaveBeenCalledWith('/student/join-room', { replace: true });
-      expect(screen.getByTestId('login-container')).toBeInTheDocument();
+      expect(webSocketService.disconnect).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(screen.getByText('Salle: ROOM1')).toBeVisible();
+      expect(screen.getByText('En attente que le professeur lance le questionnaire...')).toBeVisible();
     });
   });
 
@@ -186,7 +187,7 @@ describe('JoinRoomV2 Component', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Vrai' }));
       fireEvent.click(screen.getByRole('button', { name: 'Répondre' }));
       expect(webSocketService.submitAnswer).toHaveBeenCalledWith({
-        roomName: 'ROOM1', username: 'TestUser', idQuestion: 1, answer: [true],
+        roomName: 'ROOM1', username: 'TestUser', idQuestion: 1, answer: [true], launchId: 'first-launch',
       }, expect.any(Function));
       expect(screen.queryByTestId('waiting-for-next-question')).toBeNull();
       const [, acknowledge] = (webSocketService.submitAnswer as jest.Mock).mock.calls[0];

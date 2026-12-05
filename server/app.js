@@ -94,7 +94,7 @@ logger.info(`Environment: ${process.env.NODE_ENV} (${isDev ? 'dev' : 'prod'})`);
 const io = configureServer(server, isDev);
 logger.info(`Server configured with cors.origin: ${io.opts.cors.origin} and secure: ${io.opts.secure}`);
 
-setupWebsocket(io, { rooms: roomModel });
+roomsControllerInstance.liveRooms = setupWebsocket(io, { rooms: roomModel });
 logger.info(`Websocket setup with on() listeners`);
 
 // Apply logging middleware early in the stack

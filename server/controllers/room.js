@@ -172,11 +172,16 @@ class RoomsController {
         throw new AppError(ROOM_NOT_FOUND);
       }
 
+      if (this.liveRooms?.isQuizRunning(roomId)) {
+        return res.status(409).json({ message: 'Terminez le quiz avant de supprimer cette salle.' });
+      }
+
       const result = await this.rooms.delete(roomId);
 
       if (!result) {
         throw new AppError(DELETE_ROOM_ERROR);
       }
+      this.liveRooms?.closeWaitingRoom(roomId);
 
       return res.status(200).json({
         message: "Salle supprimé avec succès.",

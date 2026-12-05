@@ -7,6 +7,8 @@ import { QuizType } from '../../../Types/QuizType';
 import { FolderType } from '../../../Types/FolderType';
 import { RoomType } from '../../../Types/RoomType';
 import ApiService from '../../../services/ApiService';
+import webSocketService, { RoomStatus } from '../../../services/WebsocketService';
+import { ENV_VARIABLES } from 'src/constants';
 import ImportModal from 'src/components/ImportModal/ImportModal';
 import ValidatedTextField from 'src/components/ValidatedTextField/ValidatedTextField';
 
@@ -48,6 +50,7 @@ import {
     Share,
     ExpandMore,
     ExpandLess,
+    ArrowForward,
     Check,
     Close
 } from '@mui/icons-material';
@@ -77,12 +80,32 @@ const DashboardV2: React.FC = () => {
 
     // Room management
     const [rooms, setRooms] = useState<RoomType[]>([]);
+    const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>({});
     const [selectedRoomId, setSelectedRoomId] = useState<string>('');
     const [showRoomOptions, setShowRoomOptions] = useState(false);
     const [showCreateRoom, setShowCreateRoom] = useState(false);
     const [newRoomTitle, setNewRoomTitle] = useState('');
     const [editingRoomId, setEditingRoomId] = useState<string>('');
     const [editRoomTitle, setEditRoomTitle] = useState('');
+
+    useEffect(() => {
+        const token = ApiService.getToken();
+        if (!token) return;
+        let roomsSurfaced = false;
+        const surfaceRooms = (statuses: RoomStatus[]) => {
+            if (!roomsSurfaced && statuses.some(room => room.quizId || room.participantCount)) {
+                roomsSurfaced = true;
+                setShowRoomOptions(true);
+            }
+        };
+        return webSocketService.watchRooms(ENV_VARIABLES.VITE_BACKEND_URL, token, (statuses) => {
+            setRoomStatuses(Object.fromEntries(statuses.map(status => [status.roomId, status])));
+            surfaceRooms(statuses);
+        }, (status) => {
+            setRoomStatuses(previous => ({ ...previous, [status.roomId]: status }));
+            surfaceRooms([status]);
+        });
+    }, []);
 
     // Filter quizzes based on search term
     const filteredQuizzes = useMemo(() => {
@@ -195,24 +218,31 @@ const DashboardV2: React.FC = () => {
         navigate(`/teacher/editor-quiz/${quiz._id}`);
     };
 
+    const selectRoom = (roomId: string) => {
+        setSelectedRoomId(roomId);
+        if (roomId) localStorage.setItem('selectedRoomId', roomId);
+        else localStorage.removeItem('selectedRoomId');
+    };
+
+    const openRoom = (roomId: string) => {
+        selectRoom(roomId);
+        const liveQuiz = roomStatuses[roomId]?.quizId;
+        if (liveQuiz) navigate(`/teacher/manage-room/${liveQuiz}?resumeRoom=${encodeURIComponent(roomId)}`);
+    };
+
     const handleLancerQuiz = (quiz: QuizType) => {
-        if (!selectedRoomId) {
-            alert('Veuillez sélectionner une salle avant de lancer le quiz');
-            return;
-        }
-        // Store selected room for the ManageRoomV2 component
-        localStorage.setItem('selectedRoomId', selectedRoomId);
         navigate(`/teacher/manage-room/${quiz._id}`);
     };
 
     const handleCreateRoom = async () => {
         if (newRoomTitle.trim()) {
             try {
-                const newRoomId = await ApiService.createRoom(newRoomTitle.trim());
+                await ApiService.createRoom(newRoomTitle.trim());
                 const updatedRooms = await ApiService.getUserRooms();
                 if (Array.isArray(updatedRooms)) {
                     setRooms(updatedRooms);
-                    setSelectedRoomId(newRoomId);
+                    const created = updatedRooms.find(room => room.title === newRoomTitle.trim().toUpperCase());
+                    if (created) selectRoom(created._id);
                 }
                 setNewRoomTitle('');
                 setShowCreateRoom(false);
@@ -257,7 +287,7 @@ const DashboardV2: React.FC = () => {
                 if (Array.isArray(updatedRooms)) {
                     setRooms(updatedRooms);
                     if (selectedRoomId === roomId) {
-                        setSelectedRoomId('');
+                        selectRoom('');
                     }
                 }
             } catch (error) {
@@ -564,23 +594,15 @@ const DashboardV2: React.FC = () => {
                                 <h1 className="h3 mb-0 ms-3 text-dark fw-bold">Tableau de bord</h1>
                             </div>
                             <div className="d-flex align-items-center gap-2 px-4" data-testid="room-select-container">
-                                <span className="h5 fw-bold">Salle active :</span>
+                                <span className="h5 fw-bold" id="dashboard-room-label">Salle :</span>
                                 <FormControl size="small" className="pb-2">
                                     <Select
                                         id="room-select"
+                                        labelId="dashboard-room-label"
                                         data-testid="room-select"
                                         SelectDisplayProps={{ 'data-testid': 'room-select-display' } as React.HTMLAttributes<HTMLDivElement>}
                                         value={selectedRoomId}
-                                        onChange={(e) => {
-                                            const newRoomId = e.target.value;
-                                            setSelectedRoomId(newRoomId);
-                                            // Save selected room to localStorage
-                                            if (newRoomId) {
-                                                localStorage.setItem('selectedRoomId', newRoomId);
-                                            } else {
-                                                localStorage.removeItem('selectedRoomId');
-                                            }
-                                        }}
+                                        onChange={(e) => selectRoom(e.target.value)}
                                         displayEmpty
                                         className="bg-white"                            
                                         renderValue={(selected) => {
@@ -588,7 +610,7 @@ const DashboardV2: React.FC = () => {
                                                 return <em className="text-muted">Aucune salle</em>;
                                             }
                                             const room = rooms.find((r) => r._id === selected);
-                                            return <span className="text-success fw-bold">{room?.title}</span>;
+                                            return <span className={`fw-bold${roomStatuses[selected]?.quizId ? ' text-success' : ''}`}>{room?.title}</span>;
                                         }}
                                     >
                                         <MenuItem value="">
@@ -598,9 +620,12 @@ const DashboardV2: React.FC = () => {
                                             <MenuItem 
                                                 key={room._id} 
                                                 value={room._id}
-                                                className={selectedRoomId === room._id ? 'text-success fw-bold' : ''}
+                                                onClick={() => { if (roomStatuses[room._id]?.quizId) openRoom(room._id); }}
                                             >
-                                                {room.title}
+                                                {room.title}{' '}
+                                                <span className={`ms-3 small ${roomStatuses[room._id]?.quizId ? 'text-success' : 'text-muted'}`}>
+                                                    {roomStatuses[room._id]?.quizId ? 'En cours' : 'En attente'}
+                                                </span>
                                             </MenuItem>
                                         ))}
                                     </Select>
@@ -741,6 +766,9 @@ const DashboardV2: React.FC = () => {
                                             <List disablePadding>
                                                 {sortRooms(rooms).map((room, idx) => {
                                                     const isEditing = editingRoomId === room._id;
+                                                    const status = roomStatuses[room._id];
+                                                    const active = Boolean(status?.quizId);
+                                                    const count = status?.participantCount ?? 0;
 
                                                     return (
                                                         <Box key={room._id} component="li">
@@ -789,15 +817,18 @@ const DashboardV2: React.FC = () => {
                                                                                 </IconButton>
                                                                             </Tooltip>
 
-                                                                            <Tooltip title="Supprimer">
-                                                                                <IconButton
-                                                                                    size="small"
-                                                                                    color="error"
-                                                                                    onClick={() => handleDeleteRoom(room._id)}
-                                                                                    aria-label="supprimer"
-                                                                                >
-                                                                                    <DeleteOutline fontSize="small" />
-                                                                                </IconButton>
+                                                                            <Tooltip title={active ? 'Terminez le quiz avant de supprimer cette salle' : 'Supprimer'}>
+                                                                                <span>
+                                                                                    <IconButton
+                                                                                        size="small"
+                                                                                        color="error"
+                                                                                        disabled={active}
+                                                                                        onClick={() => handleDeleteRoom(room._id)}
+                                                                                        aria-label="supprimer"
+                                                                                    >
+                                                                                        <DeleteOutline fontSize="small" />
+                                                                                    </IconButton>
+                                                                                </span>
                                                                             </Tooltip>
                                                                         </Stack>
                                                                     )
@@ -816,7 +847,27 @@ const DashboardV2: React.FC = () => {
                                                                     <>
                                                                         <ListItemIcon sx={{ minWidth: 0, mr: 1 }} />
                                                                         <ListItemText
-                                                                            primary={room.title}
+                                                                            primary={
+                                                                                <Tooltip title={active ? 'Rejoindre le quiz en cours' : ''} describeChild>
+                                                                                    <Button
+                                                                                        variant="text"
+                                                                                        className={active ? 'p-0 text-start' : 'text-dark p-0 text-start'}
+                                                                                        sx={{ minWidth: 0, textTransform: 'none' }}
+                                                                                        endIcon={active ? <ArrowForward aria-hidden="true" /> : undefined}
+                                                                                        onClick={() => openRoom(room._id)}
+                                                                                    >
+                                                                                        <span className={active ? 'text-decoration-underline' : undefined}>{room.title}</span>
+                                                                                    </Button>
+                                                                                </Tooltip>
+                                                                            }
+                                                                            secondary={
+                                                                                <>
+                                                                                    <span className={active ? 'text-success fw-semibold' : undefined}>{active ? 'En cours' : 'En attente'}</span>
+                                                                                    {active && status?.quizTitle && <> · {status.quizTitle}</>}
+                                                                                    <br />
+                                                                                    {count} {active ? (count === 1 ? 'participant' : 'participants') : 'en salle d’attente'}
+                                                                                </>
+                                                                            }
                                                                         />
                                                                     </>
                                                                 )}
@@ -982,6 +1033,7 @@ const DashboardV2: React.FC = () => {
                                                                         <IconButton
                                                                             color="primary"
                                                                             size="large"
+                                                                            aria-label="Démarrer le quiz"
                                                                             className="border border-2 border-primary rounded-circle"
                                                                             onClick={() =>
                                                                                 handleLancerQuiz(quiz)

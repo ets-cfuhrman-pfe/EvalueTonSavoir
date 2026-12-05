@@ -10,9 +10,11 @@ describe('live room teacher re-entry', () => {
   let teacher;
   let student;
   let roomMembers;
+  let ownedRooms;
 
   beforeEach(async () => {
     roomMembers = new Map();
+    ownedRooms = [{ _id: request.roomId }];
     const sockets = new Map();
     const io = {
       on: jest.fn(),
@@ -25,7 +27,11 @@ describe('live room teacher re-entry', () => {
       }),
     };
     setupWebsocket(io, {
-      rooms: { getContent: async () => ({ title: roomName, userId: 'owner' }) },
+      rooms: {
+        getContent: async () => ({ _id: request.roomId, title: roomName, userId: 'owner' }),
+        getUserRooms: async () => ownedRooms,
+        findByTitle: async () => [{ _id: request.roomId, title: roomName, userId: 'owner' }],
+      },
       verifyToken: token => {
         if (!token) throw new Error('missing token');
         return { userId: token };
@@ -46,6 +52,12 @@ describe('live room teacher re-entry', () => {
           if (!roomMembers.has(name)) roomMembers.set(name, new Set());
           roomMembers.get(name).add(id);
           socket.rooms.add(name);
+        },
+        leave: (name) => {
+          const members = roomMembers.get(name);
+          members?.delete(id);
+          if (!members?.size) roomMembers.delete(name);
+          socket.rooms.delete(name);
         },
         to: () => ({ emit: jest.fn() }),
         receive: (event, ...args) => handlers.get(event)(...args),
@@ -73,8 +85,8 @@ describe('live room teacher re-entry', () => {
     teacher.receive('launch-teacher-mode', { roomName, questions, launchId: 'launch', quizTitle: 'Quiz' });
     teacher.receive('next-question', { roomName, question: questions[1] });
     student = connectSocket('student');
-    student.receive('join-room', { enteredRoomName: roomName, username: 'Student' });
-    expect(student.emit).toHaveBeenCalledWith('join-success', roomName);
+    await student.receive('join-room', { enteredRoomName: roomName, username: 'Student' });
+    expect(student.emit).toHaveBeenCalledWith('join-success', roomName, { roomId: request.roomId, active: true });
     teacher.disconnect();
   });
 
@@ -90,7 +102,44 @@ describe('live room teacher re-entry', () => {
       students: [{ id: 'student', name: 'Student', room: roomName, isConnected: true,
         answers: [{ answer: [true], idQuestion: 2 }] }],
     });
-    expect(roomMembers.get(roomName)).toEqual(new Set(['student', 'returning-teacher']));
+    expect(roomMembers.get(`quiz-room:${request.roomId}`)).toEqual(new Set(['student', 'returning-teacher']));
+  });
+
+  test.each([request.quizId, 'other-quiz'])('refuses to launch %s in a room with an active quiz', async (quizId) => {
+    const owner = connectSocket('launching-teacher', 'owner');
+    await owner.receive('create-room', { ...request, quizId, resumeOnly: false });
+
+    expect(owner.emit).toHaveBeenCalledWith('create-failure', expect.any(String), 'room-busy');
+    expect(owner.emit).not.toHaveBeenCalledWith('create-success', expect.anything(), expect.anything());
+    expect(student.connected).toBe(true);
+  });
+
+  test('replaces the confirmed quiz while retaining the connected roster', async () => {
+    student.receive('submit-answer', { roomName, answer: [true], idQuestion: 2 });
+    const owner = connectSocket('replacing-teacher', 'owner');
+    await owner.receive('create-room', {
+      ...request, quizId: 'replacement-quiz', resumeOnly: false,
+      replacement: { expectedLaunchId: 'launch', launchId: 'next-launch', mode: 'teacher', questions, quizTitle: 'Next quiz' },
+    });
+    expect(owner.emit).toHaveBeenCalledWith('create-success', roomName, expect.objectContaining({
+      launchId: 'next-launch', currentQuestion: questions[0],
+      students: [expect.objectContaining({ id: 'student', isConnected: true, answers: [] })],
+    }));
+  });
+
+  test.each(['idle room appeared', 'quiz changed'])('keeps the active quiz when the %s after confirmation', async (condition) => {
+    if (condition === 'idle room appeared') ownedRooms.push({ _id: 'another-room' });
+    const owner = connectSocket('replacing-teacher', 'owner');
+    await owner.receive('create-room', {
+      ...request, quizId: 'replacement-quiz', resumeOnly: false,
+      replacement: {
+        expectedLaunchId: condition === 'quiz changed' ? 'old-launch' : 'launch',
+        launchId: 'next-launch', mode: 'teacher', questions, quizTitle: 'Next quiz',
+      },
+    });
+    expect(owner.emit).toHaveBeenCalledWith('create-failure', expect.any(String), 'room-busy');
+    await owner.receive('create-room', { ...request, resumeOnly: true });
+    expect(owner.emit).toHaveBeenCalledWith('create-success', roomName, expect.objectContaining({ launchId: 'launch' }));
   });
 
   test('rejects another account and keeps the quiz open until the owner ends it', async () => {
@@ -100,7 +149,7 @@ describe('live room teacher re-entry', () => {
     other.receive('end-quiz', { roomName });
     expect(student.connected).toBe(true);
     student.disconnect();
-    expect(roomMembers.has(roomName)).toBe(false);
+    expect(roomMembers.has(`quiz-room:${request.roomId}`)).toBe(false);
 
     const returningTeacher = connectSocket('returning-teacher', 'owner');
     await returningTeacher.receive('create-room', request);

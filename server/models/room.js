@@ -73,6 +73,11 @@ class Rooms
     return result;
   }
 
+  async findByTitle(title) {
+    await this.db.connect();
+    return this.db.getConnection().collection('rooms').find({ title }).limit(2).toArray();
+  }
+
   async delete(roomId) 
   {
     await this.db.connect();

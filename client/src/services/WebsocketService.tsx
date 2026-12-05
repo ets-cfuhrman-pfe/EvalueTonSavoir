@@ -10,6 +10,7 @@ export type AnswerSubmissionToBackendType = {
     username: string;
     answer: AnswerType;
     idQuestion: number;
+    launchId?: string;
 };
 
 export type AnswerReceptionFromBackendType = {
@@ -22,6 +23,18 @@ export type AnswerReceptionFromBackendType = {
 type QuizDelivery = { launchId?: string; recipientId?: string };
 
 export type QuizLaunch = { questions: QuestionType[]; quizTitle: string; launchId?: string };
+export type RoomStatus = {
+    roomId: string;
+    quizId?: string;
+    quizTitle?: string;
+    launchId?: string;
+    participantCount: number;
+};
+export type QuizReplacement = QuizLaunch & {
+    launchId: string;
+    expectedLaunchId: string;
+    mode: 'teacher' | 'student';
+};
 export type LiveQuizSnapshot = QuizLaunch & {
     mode: 'teacher' | 'student';
     currentQuestion: QuestionType;
@@ -32,6 +45,11 @@ class WebSocketService {
     private socket: Socket | null = null;
 
     connect(backendUrl: string, token?: string | null): Socket {
+        this.socket = this.openSocket(backendUrl, token);
+        return this.socket;
+    }
+
+    private openSocket(backendUrl: string, token?: string | null): Socket {
         // console.log(`WebSocketService.connect('${backendUrl}')`);
 
         // // Ensure the URL uses wss: if the URL starts with https:
@@ -41,15 +59,21 @@ class WebSocketService {
         // console.log(`WebSocketService.connect: changed url=${url}`);
         const url = backendUrl || window.location.host;
 
-        this.socket = io(url, {
+        return io(url, {
             transports: ['websocket'],
             reconnectionAttempts: 1,
             ...(token ? { auth: { token } } : {}),
         });
 
-        return this.socket;
     }
 
+    watchRooms(backendUrl: string, token: string, onSnapshot: (rooms: RoomStatus[]) => void, onUpdate: (room: RoomStatus) => void) {
+        const socket = this.openSocket(backendUrl, token);
+        socket.on('connect', () => socket.emit('watch-rooms'));
+        socket.on('room-statuses', onSnapshot);
+        socket.on('room-status', onUpdate);
+        return () => { socket.disconnect(); };
+    }
 
     disconnect() {
         if (this.socket) {
@@ -58,7 +82,7 @@ class WebSocketService {
         }
     }
 
-    createRoom(room: string | { roomId: string; quizId: string; resumeOnly: boolean }) {
+    createRoom(room: string | { roomId: string; quizId: string; resumeOnly: boolean; replacement?: QuizReplacement }) {
         if (this.socket) {
             this.socket.emit('create-room', room);
         }
@@ -96,19 +120,19 @@ class WebSocketService {
         }
     }
 
-    endQuiz(roomName: string, onEnded: (ended: boolean) => void) {
+    endQuiz(roomName: string, onEnded: (ended: boolean) => void, launchId?: string) {
         if (!this.socket?.connected) {
             onEnded(false);
             return;
         }
-        this.socket.timeout(5000).emit('end-quiz', { roomName }, (error: Error | null, ended: boolean) => {
+        this.socket.timeout(5000).emit('end-quiz', { roomName, launchId }, (error: Error | null, ended: boolean) => {
             onEnded(!error && ended);
         });
     }
 
-    joinRoom(enteredRoomName: string, username: string) {
+    joinRoom(enteredRoomName: string, username: string, roomId?: string) {
         if (this.socket) {
-            this.socket.emit('join-room', { enteredRoomName, username });
+            this.socket.emit('join-room', { enteredRoomName, username, roomId });
         }
     }
 

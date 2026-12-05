@@ -1221,7 +1221,7 @@ describe('DashboardV2 Component', () => {
         const displayedRoomNames = roomMenuItems.map(item => item.textContent?.trim()).filter(Boolean);
         const expectedOrder = ['Alpha Room', 'Beta Room', 'Gamma Room', 'Zebra Room'];
         
-        expect(displayedRoomNames).toEqual(expectedOrder);
+        expect(displayedRoomNames).toEqual(expectedOrder.map(name => `${name} En attente`));
       });
     });
 
@@ -1276,7 +1276,7 @@ describe('DashboardV2 Component', () => {
         const displayedRoomNames = roomMenuItems.map(item => item.textContent?.trim()).filter(Boolean);
         const expectedOrder = ['Alpha Room', 'Beta Room', 'DELTA ROOM', 'Gamma Room', 'Zebra Room'];
         
-        expect(displayedRoomNames).toEqual(expectedOrder);
+        expect(displayedRoomNames).toEqual(expectedOrder.map(name => `${name} En attente`));
       });
     });
   });

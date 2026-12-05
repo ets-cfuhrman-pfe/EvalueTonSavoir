@@ -43,10 +43,17 @@ const JoinRoomV2: React.FC = () => {
     const disconnectingRef = React.useRef(false);
     const activeLaunchId = React.useRef<string>();
     const pendingAnswers = React.useRef(new Set<number>());
+    const roomLinkId = searchParams.get('roomId') || undefined;
+    const participantName = React.useRef('');
+    const joinedRoom = React.useRef<{ name: string; id?: string }>();
 
     useEffect(() => {
         const roomFromUrl = searchParams.get('roomName');
-        if (roomFromUrl) {
+        if (roomLinkId) {
+            setRoomName(roomFromUrl || '');
+            setIsQRCodeJoin(true);
+            setIsRoomNameValid(true);
+        } else if (roomFromUrl) {
             // Validate the room name from URL
             const validationResult = ValidationService.validateField('room.name', roomFromUrl, { required: true });
             if (validationResult.isValid) {
@@ -58,7 +65,7 @@ const JoinRoomV2: React.FC = () => {
                 setIsRoomNameValid(false);
             }
         }
-    }, [searchParams]);
+    }, [searchParams, roomLinkId]);
 
     // Validate initial username on mount
     useEffect(() => {
@@ -144,20 +151,25 @@ const JoinRoomV2: React.FC = () => {
     }, [questions]);
 
 
+    const resetQuiz = () => {
+        setQuestion(undefined);
+        setQuizMode('');
+        setQuestions([]);
+        activeLaunchId.current = undefined;
+        pendingAnswers.current = new Set();
+        setAnswers([]);
+        setQuizCompleted(false);
+    };
+
     const disconnect = () => {
         if (disconnectingRef.current) return;
         disconnectingRef.current = true;
         try {
             webSocketService.disconnect();
             setSocket(null);
-            setQuestion(undefined);
+            joinedRoom.current = undefined;
             setIsWaitingForTeacher(false);
-            setQuizMode('');
-            setQuestions([]);
-            activeLaunchId.current = undefined;
-            pendingAnswers.current = new Set();
-            setAnswers([]);
-            setQuizCompleted(false);
+            resetQuiz();
             clearCurrentRoomName();
             // Reset to initial login state
             setUsername(ApiService.getUsername());
@@ -175,8 +187,16 @@ const JoinRoomV2: React.FC = () => {
     const handleCreateSocket = () => {
         const socket = webSocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
 
-        socket.on('join-success', (roomJoinedName) => {
-            setIsWaitingForTeacher(true);
+        socket.on('connect', () => {
+            const room = joinedRoom.current;
+            if (room) webSocketService.joinRoom(room.name, participantName.current, room.id);
+        });
+        socket.on('join-success', (roomJoinedName: string, status?: { roomId: string; active: boolean }) => {
+            joinedRoom.current = { name: roomJoinedName, id: status?.roomId };
+            setRoomName(roomJoinedName);
+            if (status?.active === false) resetQuiz();
+            if (status?.active === false || !activeLaunchId.current) setIsWaitingForTeacher(true);
+            setConnectionError('');
             setIsConnecting(false);
             // Set the room name in global storage for header display
             setCurrentRoomName(roomJoinedName);
@@ -190,6 +210,7 @@ const JoinRoomV2: React.FC = () => {
             if (launchId && launchId === activeLaunchId.current) return;
             activeLaunchId.current = launchId;
             pendingAnswers.current = new Set();
+            setQuizCompleted(false);
             setQuizMode(mode);
             setIsWaitingForTeacher(mode === 'teacher');
             setQuestions(questions);
@@ -199,23 +220,20 @@ const JoinRoomV2: React.FC = () => {
         socket.on('launch-teacher-mode', (launch: QuizLaunch) => startQuiz('teacher', launch));
         socket.on('launch-student-mode', (launch: QuizLaunch) => startQuiz('student', launch));
         socket.on('end-quiz', () => {
+            resetQuiz();
+            setIsWaitingForTeacher(true);
+        });
+        socket.on('room-deleted', () => {
             disconnect();
+            setConnectionError('Cette salle a été supprimée.');
         });
         socket.on('join-failure', (message) => {
-            // Check if this is a QR code join by looking at URL parameter directly
-            const roomFromUrl = searchParams.get('roomName');
-            const isQRCodeMode = !!roomFromUrl;
-
-            // If room doesn't exist and it's QR code mode, show waiting page instead of error
-            if (message === "Le nom de la salle n'existe pas" && isQRCodeMode) {
-                setIsWaitingForTeacher(true);
-                setIsConnecting(false);
-                // Set the room name in global storage for header display
-                setCurrentRoomName(roomFromUrl);
-            } else {
-                setConnectionError(`Erreur de connexion : ${message}`);
-                setIsConnecting(false);
-            }
+            joinedRoom.current = undefined;
+            resetQuiz();
+            clearCurrentRoomName();
+            setIsWaitingForTeacher(false);
+            setConnectionError(`Erreur de connexion : ${message}`);
+            setIsConnecting(false);
         });
         socket.on('connect_error', (error) => {
             switch (error.message) {
@@ -243,12 +261,13 @@ const JoinRoomV2: React.FC = () => {
         disconnectingRef.current = false;
         setIsConnecting(true);
         setConnectionError('');
-        if (!socket?.connected) {
+        if (!socket) {
             handleCreateSocket();
         }
 
-        if (username && roomName) {
-            webSocketService.joinRoom(roomName, username);
+        if (username && (roomName || roomLinkId)) {
+            participantName.current = username;
+            webSocketService.joinRoom(roomName, username, roomLinkId);
         }
     };
 
@@ -260,7 +279,8 @@ const JoinRoomV2: React.FC = () => {
             roomName: roomName,
             answer: answer,
             username: username,
-            idQuestion: idQuestion
+            idQuestion,
+            launchId: activeLaunchId.current,
         };
         webSocketService.submitAnswer(answerData, (accepted) => {
             pending.delete(idQuestion);
@@ -278,7 +298,7 @@ const JoinRoomV2: React.FC = () => {
             username &&
             isUsernameValid &&
             ((!isQRCodeJoin && roomName && isManualRoomNameValid) ||
-                (isQRCodeJoin && roomName && isRoomNameValid))) {
+                (isQRCodeJoin && (roomName || roomLinkId) && isRoomNameValid))) {
             handleSocket();
         }
     };
@@ -319,6 +339,7 @@ const JoinRoomV2: React.FC = () => {
             return (
                 <div className="d-flex flex-column full-height">
                     <StudentModeQuizV2
+                        key={activeLaunchId.current}
                         questions={questions}
                         answers={answers}
                         submitAnswer={handleOnSubmitAnswer}
@@ -406,7 +427,7 @@ const JoinRoomV2: React.FC = () => {
                                     !username ||
                                     !isUsernameValid ||
                                     (!isQRCodeJoin && (!roomName || !isManualRoomNameValid)) ||
-                                    (isQRCodeJoin && (!roomName || !isRoomNameValid))
+                                    (isQRCodeJoin && ((!roomName && !roomLinkId) || !isRoomNameValid))
                                 }
                             >
                                 {isQRCodeJoin ? 'Rejoindre avec QR Code' : 'Rejoindre'}
