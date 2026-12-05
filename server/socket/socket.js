@@ -238,6 +238,9 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
         socket.emit('join-failure', 'La salle est remplie');
         return;
       }
+      // Roster entries are per socket session. Display names can be shared by different students.
+      // A reconnect starts a new entry, and teachers can still see answers from the disconnected
+      // entry until the quiz ends or is replaced.
       const existing = room?.students.get(socket.id);
       const student = existing ?? { id: socket.id, name: username, room: room?.title ?? roomName, answers: [], isConnected: true };
       if (room) {
