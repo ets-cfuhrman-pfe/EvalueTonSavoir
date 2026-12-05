@@ -82,7 +82,7 @@ class ApiService {
         localStorage.setItem("jwt", JSON.stringify(object));
     }
 
-    private getToken(): string | null {
+    public getToken(): string | null {
         const objectStr = localStorage.getItem("jwt");
 
         if (!objectStr) {

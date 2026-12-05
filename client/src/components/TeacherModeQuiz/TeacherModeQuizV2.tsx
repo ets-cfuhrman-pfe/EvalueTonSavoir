@@ -1,5 +1,5 @@
 // TeacherModeQuizV2.tsx
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import QuestionDisplayV2 from '../QuestionsDisplay/QuestionDisplayV2';
 import WaitingForNextQuestion from './WaitingForNextQuestion';
 import { QuestionType } from '../../Types/QuestionType';
@@ -37,26 +37,15 @@ const TeacherModeQuizV2: React.FC<TeacherModeQuizV2Props> = ({
     studentName,
     roomName,
 }) => {
-    const [isAnswerSubmitted, setIsAnswerSubmitted] = useState(false);
-    const [answer, setAnswer] = useState<AnswerType>();
     const [isModalOpen, setIsModalOpen] = useState(false);
-
-    // arrive here the first time after waiting for next question
-    useEffect(() => {
-        setIsAnswerSubmitted(false); // Reset to prevent flash
-        const answerSubmission = answers[Number(questionInfos.question.id) - 1];
-        const oldAnswer = answerSubmission?.answer;
-        setAnswer(oldAnswer);
-        // Set answer submission state based on whether answer exists and is not just an empty object
-        setIsAnswerSubmitted(oldAnswer !== undefined && answerSubmission?.roomName !== undefined);
-    }, [questionInfos?.question, answers]);
+    const answerSubmission = answers[Number(questionInfos.question.id) - 1];
+    const answer = answerSubmission?.answer;
+    const isAnswerSubmitted = answer !== undefined && answerSubmission?.roomName !== undefined;
 
     const handleOnSubmitAnswer = (submittedAnswer: AnswerType) => {
         if (!isAnswerSubmitted) {
             const idQuestion = Number(questionInfos.question.id) || -1;
             submitAnswer(submittedAnswer, idQuestion);
-            setAnswer(submittedAnswer);
-            setIsAnswerSubmitted(true);
         }
     };
 

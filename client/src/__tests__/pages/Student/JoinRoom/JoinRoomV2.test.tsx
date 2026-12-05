@@ -187,7 +187,10 @@ describe('JoinRoomV2 Component', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Répondre' }));
       expect(webSocketService.submitAnswer).toHaveBeenCalledWith({
         roomName: 'ROOM1', username: 'TestUser', idQuestion: 1, answer: [true],
-      });
+      }, expect.any(Function));
+      expect(screen.queryByTestId('waiting-for-next-question')).toBeNull();
+      const [, acknowledge] = (webSocketService.submitAnswer as jest.Mock).mock.calls[0];
+      act(() => acknowledge(true));
       expect(screen.getByTestId('waiting-for-next-question')).toBeVisible();
 
     });

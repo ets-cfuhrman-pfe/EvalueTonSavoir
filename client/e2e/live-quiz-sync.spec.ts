@@ -3,6 +3,7 @@ import { expect, test as base, type Page } from '@playwright/test';
 import { loginAsTeacher } from './helpers';
 
 const firstQuestion = 'Two plus two is four.';
+const secondQuestion = 'Three is even.';
 const submittedMessages = {
     teacher: 'Réponse soumise ! En attente de la question suivante.',
     student: 'Réponse correcte',
@@ -33,7 +34,7 @@ const test = base.extend<{ liveQuiz: { path: string; room: string; roomId: strin
             data: {
                 folderId: folders[0]._id,
                 title: `Live quiz sync ${suffix}`,
-                content: [`${firstQuestion} {TRUE}`, 'Three is even. {FALSE}'],
+                content: [`${firstQuestion} {TRUE}`, `${secondQuestion} {FALSE}`],
             },
         });
         await expect(quizResponse).toBeOK();
@@ -92,6 +93,12 @@ async function joinAsStudent(page: Page, room: string, name: string) {
     await expect(page.getByText(firstQuestion, { exact: true })).toBeVisible();
 }
 
+async function endRoom(page: Page) {
+    await page.getByRole('button', { name: 'Terminer le quiz', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(page).toHaveURL(/\/teacher\/dashboard$/);
+}
+
 for (const pace of ['teacher', 'student'] as const) {
     test(`late join preserves an earlier student’s answer in ${pace}-paced mode (A4)`, async ({ page, browser, baseURL, liveQuiz }) => {
         const firstStudent = await browser.newPage({ baseURL });
@@ -117,13 +124,14 @@ for (const pace of ['teacher', 'student'] as const) {
             await expect(submitted).toBeVisible();
             await expect(firstStudent.getByRole('button', { name: 'Répondre', exact: true })).toBeHidden();
             expect(launchFrames(), 'Existing students receive no additional launch or question packets').toEqual(initialFrames);
+            await endRoom(page);
         } finally {
             await Promise.all([firstStudent.close(), lateStudent.close()]);
         }
     });
 }
 
-test('teacher can re-enter the same live room after closing their tab (A4)', async ({ page, browser, baseURL, liveQuiz }) => {
+test('teacher resumes the live room and sees answers submitted while away (A4)', async ({ page, browser, baseURL, liveQuiz }) => {
     const student = await browser.newPage({ baseURL });
     const teacher = await page.context().newPage();
     try {
@@ -136,21 +144,29 @@ test('teacher can re-enter the same live room after closing their tab (A4)', asy
         await joinAsStudent(student, liveQuiz.room, 'RemainingStudent');
         const activeStudent = /^1 \/ \d+ participants$/;
         await expect(teacher.getByText(activeStudent)).toBeVisible();
+        await student.getByRole('button', { name: 'Vrai', exact: true }).click();
+        await student.getByRole('button', { name: 'Répondre', exact: true }).click();
+        await expect(teacher.getByText('1 / 1 ont répondu', { exact: true })).toBeVisible();
+        await teacher.getByRole('button', { name: 'Suivante', exact: true }).click();
+        await expect(student.getByText(secondQuestion, { exact: true })).toBeVisible();
+
         await teacher.close();
         await expect.poll(() => studentFrames).toContain(`42["user-disconnected","${sid}"]`);
-        await expect(student.getByText(firstQuestion, { exact: true })).toBeVisible();
+        await student.getByRole('button', { name: 'Faux', exact: true }).click();
+        await student.getByRole('button', { name: 'Répondre', exact: true }).click();
+        await expect(student.getByText('Toutes les questions ont été répondues !', { exact: true })).toBeVisible();
 
         await openRoom(page, liveQuiz);
-        const participant = page.getByText(activeStudent);
-        const conflict = page.getByRole('alert').filter({ hasText: `La salle ${liveQuiz.room} existe déjà.` });
-        await expect(participant.or(conflict)).toBeVisible();
-        await test.info().attach('Teacher re-entry result', {
-            body: await conflict.isVisible() ? await conflict.innerText() : await participant.innerText(),
-            contentType: 'text/plain',
-        });
+        await expect(page.getByText(activeStudent)).toBeVisible();
+        await expect(page.getByText(secondQuestion, { exact: true })).toBeVisible();
+        await expect(page.getByText('1 / 1 ont répondu', { exact: true })).toBeVisible();
+        await expect(student.getByText('Toutes les questions ont été répondues !', { exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Précédente', exact: true }).click();
+        await expect(page.getByText(firstQuestion, { exact: true })).toBeVisible();
+        await expect(page.getByText('1 / 1 ont répondu', { exact: true })).toBeVisible();
 
-        test.fail(true, 'A4: an existing room with a connected student rejects the returning teacher');
-        await expect(participant).toBeVisible({ timeout: 2_000 });
+        await endRoom(page);
+        await expect.poll(() => studentFrames).toContain('42["end-quiz"]');
     } finally {
         await Promise.all([teacher.close(), student.close()]);
     }

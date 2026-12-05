@@ -42,6 +42,7 @@ const JoinRoomV2: React.FC = () => {
     const [quizTitle, setQuizTitle] = useState<string>('Quiz');
     const disconnectingRef = React.useRef(false);
     const activeLaunchId = React.useRef<string>();
+    const pendingAnswers = React.useRef(new Set<number>());
 
     useEffect(() => {
         const roomFromUrl = searchParams.get('roomName');
@@ -154,6 +155,7 @@ const JoinRoomV2: React.FC = () => {
             setQuizMode('');
             setQuestions([]);
             activeLaunchId.current = undefined;
+            pendingAnswers.current = new Set();
             setAnswers([]);
             setQuizCompleted(false);
             clearCurrentRoomName();
@@ -187,6 +189,7 @@ const JoinRoomV2: React.FC = () => {
         const startQuiz = (mode: 'teacher' | 'student', { questions, quizTitle, launchId }: QuizLaunch) => {
             if (launchId && launchId === activeLaunchId.current) return;
             activeLaunchId.current = launchId;
+            pendingAnswers.current = new Set();
             setQuizMode(mode);
             setIsWaitingForTeacher(mode === 'teacher');
             setQuestions(questions);
@@ -250,18 +253,24 @@ const JoinRoomV2: React.FC = () => {
     };
 
     const handleOnSubmitAnswer = (answer: AnswerType, idQuestion: number) => {
+        const pending = pendingAnswers.current;
+        if (pending.has(idQuestion)) return;
+        pending.add(idQuestion);
         const answerData: AnswerSubmissionToBackendType = {
             roomName: roomName,
             answer: answer,
             username: username,
             idQuestion: idQuestion
         };
-        setAnswers((prevAnswers) => {
-            const newAnswers = [...prevAnswers]; // Create a copy of the previous answers array
-            newAnswers[idQuestion - 1] = answerData; // Update the specific answer
-            return newAnswers; // Return the new array
+        webSocketService.submitAnswer(answerData, (accepted) => {
+            pending.delete(idQuestion);
+            if (!accepted || pending !== pendingAnswers.current) return;
+            setAnswers(prevAnswers => {
+                const newAnswers = [...prevAnswers];
+                newAnswers[idQuestion - 1] = answerData;
+                return newAnswers;
+            });
         });
-        webSocketService.submitAnswer(answerData);
     };
 
     const handleReturnKey = (e: React.KeyboardEvent<HTMLInputElement>) => {

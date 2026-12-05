@@ -5,7 +5,8 @@ import { BaseQuestion, parse, Question } from 'gift-pegjs';
 import { v4 as uuidv4 } from 'uuid';
 import LiveResultsComponent from 'src/components/LiveResults/LiveResultsV2';
 import webSocketService, {
-    AnswerReceptionFromBackendType
+    AnswerReceptionFromBackendType,
+    LiveQuizSnapshot,
 } from '../../../services/WebsocketService';
 import { QuizType } from '../../../Types/QuizType';
 import { ENV_VARIABLES, MAX_PARTICIPANTS } from 'src/constants';
@@ -56,9 +57,10 @@ const ManageRoomV2: React.FC = () => {
     const [connectingError, setConnectingError] = useState<string>('');
     const [currentQuestion, setCurrentQuestion] = useState<QuestionType | undefined>(undefined);
     const [quizStarted, setQuizStarted] = useState<boolean>(false);
+    const [roomReady, setRoomReady] = useState(false);
     const [formattedRoomName, setFormattedRoomName] = useState('');
-    const [pendingStudentIds, setPendingStudentIds] = useState<string[]>([]);
     const launchId = useRef<string>();
+    const liveQuestions = useRef<QuestionType[]>([]);
     const [showQrModal, setShowQrModal] = useState(false);
     const [showFinishConfirm, setShowFinishConfirm] = useState(false);
     const [copied, setCopied] = useState(false);
@@ -81,33 +83,6 @@ const ManageRoomV2: React.FC = () => {
             setTimeout(() => setCopied(false), 2000);
         });
     };
-
-    useEffect(() => {
-        if (!pendingStudentIds.length) return;
-
-        // Students already present when a quiz starts receive the initial room-wide launch.
-        if (quizStarted && quizQuestions && currentQuestion) {
-            for (const recipientId of pendingStudentIds) {
-                if (quizMode === 'teacher') {
-                    webSocketService.nextQuestion({
-                        roomName: formattedRoomName,
-                        questions: quizQuestions,
-                        questionIndex: Number(currentQuestion.question.id) - 1,
-                        isLaunch: true,
-                        quizTitle: quiz?.title,
-                        launchId: launchId.current,
-                        recipientId,
-                    });
-                } else {
-                    webSocketService.launchStudentModeQuiz(formattedRoomName, quizQuestions, quiz?.title, {
-                        launchId: launchId.current,
-                        recipientId,
-                    });
-                }
-            }
-        }
-        setPendingStudentIds(ids => ids.slice(pendingStudentIds.length));
-    }, [pendingStudentIds, quizStarted, quizQuestions, currentQuestion, quizMode, formattedRoomName, quiz?.title]);
 
     useEffect(() => {
         const verifyLogin = async () => {
@@ -196,27 +171,37 @@ const ManageRoomV2: React.FC = () => {
         fetchRooms();
     }, []);
 
-    const disconnectWebSocket = () => {
-        if (socket) {
-            webSocketService.endQuiz(formattedRoomName);
-            webSocketService.disconnect();
-            setSocket(null);
-            setQuizQuestions(undefined);
-            setCurrentQuestion(undefined);
-            // Clear all students when teacher closes the room
-            setStudents(new Array<Student>());
-        }
-    };
-
-    const createWebSocketRoom = (roomName: string) => {
-        const socket = webSocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
-        const roomNameUpper = roomName.toUpperCase();
-        setFormattedRoomName(roomNameUpper);
-        // console.log(`Creating WebSocket room named ${roomNameUpper}`);
+    const createWebSocketRoom = (room: RoomType) => {
+        const socket = webSocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL, ApiService.getToken());
+        setFormattedRoomName(room.title.toUpperCase());
+        let opened = false;
 
         socket.on('connect', () => {
-            webSocketService.createRoom(roomNameUpper);
+            webSocketService.createRoom({ roomId: room._id, quizId, resumeOnly: opened });
         });
+
+        socket.on('create-success', (_roomName: string, snapshot?: LiveQuizSnapshot | null, waitingStudents: Student[] = []) => {
+            opened = true;
+            if (snapshot) {
+                launchId.current = snapshot.launchId;
+                liveQuestions.current = snapshot.questions;
+                setQuizMode(snapshot.mode);
+                setQuizQuestions(snapshot.questions);
+                setCurrentQuestion(snapshot.currentQuestion);
+                setStudents(snapshot.students.map(student => ({
+                    ...student,
+                    answers: student.answers.map(({ answer, idQuestion }) => new Answer(
+                        answer, checkIfIsCorrect(answer, idQuestion, snapshot.questions), idQuestion
+                    )),
+                })));
+            } else if (waitingStudents.length) {
+                setStudents(waitingStudents);
+            }
+            setQuizStarted(Boolean(snapshot));
+            setConnectingError('');
+            setRoomReady(true);
+        });
+        socket.on('disconnect', () => setRoomReady(false));
 
         socket.on('connect_error', (error) => {
             setConnectingError('Erreur lors de la connexion... Veuillez réessayer');
@@ -227,7 +212,6 @@ const ManageRoomV2: React.FC = () => {
             // Mark new student as connected
             const newStudent = { ...student, isConnected: true };
             setStudents((prev) => [...prev, newStudent]);
-            setPendingStudentIds(ids => [...ids, newStudent.id]);
         });
 
         socket.on('create-failure', (message: string) => {
@@ -251,118 +235,32 @@ const ManageRoomV2: React.FC = () => {
             );
         });
 
+        socket.on('submit-answer-room', ({ answer, idQuestion, idUser }: AnswerReceptionFromBackendType) => {
+            const questions = liveQuestions.current;
+            if (!questions.length) return;
+            const submittedAnswer = new Answer(answer, checkIfIsCorrect(answer, idQuestion, questions), idQuestion);
+            setStudents(previous => previous.map(student => {
+                if (student.id !== idUser) return student;
+                const answers = student.answers.filter(entry => entry.idQuestion !== idQuestion);
+                return { ...student, answers: [...answers, submittedAnswer] };
+            }));
+        });
+
         setSocket(socket);
     };
 
+    useEffect(() => () => { socket?.disconnect(); }, [socket]);
+
     useEffect(() => {
-        if (socket) {
-            // console.log(`Listening for submit-answer-room in room ${formattedRoomName}`);
-            socket.on('submit-answer-room', (answerData: AnswerReceptionFromBackendType) => {
-                const { answer, idQuestion, idUser, username } = answerData;
-                //  console.log(`Received answer from ${username} for question ${idQuestion}: ${answer}`);
-                if (!quizQuestions) {
-                    console.log('Quiz questions not found (cannot update answers without them).');
-                    return;
-                }
-
-                setStudents((prevStudents) => {
-                    let foundStudent = false;
-                    const updatedStudents = prevStudents.map((student) => {
-                        if (student.id === idUser) {
-                            foundStudent = true;
-                            const existingAnswer = student.answers.find(
-                                (ans) => ans.idQuestion === idQuestion
-                            );
-                            let updatedAnswers: Answer[] = [];
-                            if (existingAnswer) {
-                                updatedAnswers = student.answers.map((ans) => {
-                                    return ans.idQuestion === idQuestion
-                                        ? {
-                                            ...ans,
-                                            answer,
-                                            isCorrect: checkIfIsCorrect(
-                                                answer,
-                                                idQuestion,
-                                                quizQuestions!
-                                            )
-                                        }
-                                        : ans;
-                                });
-                            } else {
-                                const newAnswer = {
-                                    idQuestion,
-                                    answer,
-                                    isCorrect: checkIfIsCorrect(answer, idQuestion, quizQuestions!)
-                                };
-                                updatedAnswers = [...student.answers, newAnswer];
-                            }
-                            return { ...student, answers: updatedAnswers };
-                        }
-                        return student;
-                    });
-                    if (!foundStudent) {
-                        console.log(`Student ${username} not found in the list.`);
-                    }
-                    return updatedStudents;
-                });
-            });
-        }
-    }, [socket, currentQuestion, quizQuestions]);
-
-    // Auto-launch quiz when socket is connected and room is created
-    useEffect(() => {
-        if (socket && formattedRoomName && !quizStarted) {
-            // Small delay to ensure WebSocket room is fully created
-            const timer = setTimeout(() => {
-                launchQuiz();
-            }, 1000);
-
-            return () => clearTimeout(timer);
-        }
-    }, [socket, formattedRoomName, quizStarted]);
+        if (roomReady && !quizStarted) launchQuiz();
+    }, [roomReady, quizStarted]);
 
     const nextQuestion = () => {
-        if (!quizQuestions || !currentQuestion || !quiz?.content) return;
-
-        const nextQuestionIndex = Number(currentQuestion?.question.id);
-
-        if (nextQuestionIndex === undefined || nextQuestionIndex > quizQuestions.length - 1) return;
-
-        // Reset show answers state BEFORE changing question 
-        setShowCorrectAnswers(false);
-        setCurrentQuestion(quizQuestions[nextQuestionIndex]);
-
-        // Only send WebSocket update in teacher mode
-        if (quizMode === 'teacher') {
-            webSocketService.nextQuestion({
-                roomName: formattedRoomName,
-                questions: quizQuestions,
-                questionIndex: nextQuestionIndex,
-                isLaunch: false
-            });
-        }
+        if (currentQuestion) showSelectedQuestion(Number(currentQuestion.question.id));
     };
 
     const previousQuestion = () => {
-        if (!quizQuestions || !currentQuestion || !quiz?.content) return;
-
-        const prevQuestionIndex = Number(currentQuestion?.question.id) - 2;
-
-        if (prevQuestionIndex === undefined || prevQuestionIndex < 0) return;
-        
-        // Reset show answers state BEFORE changing question
-        setShowCorrectAnswers(false);
-        setCurrentQuestion(quizQuestions[prevQuestionIndex]);
-
-        // Only send WebSocket update in teacher mode
-        if (quizMode === 'teacher') {
-            webSocketService.nextQuestion({
-                roomName: formattedRoomName,
-                questions: quizQuestions,
-                questionIndex: prevQuestionIndex,
-                isLaunch: false
-            });
-        }
+        if (currentQuestion) showSelectedQuestion(Number(currentQuestion.question.id) - 2);
     };
 
     const initializeQuizQuestion = () => {
@@ -376,6 +274,7 @@ const ManageRoomV2: React.FC = () => {
         });
         if (parsedQuestions.length === 0) return null;
 
+        liveQuestions.current = parsedQuestions;
         setQuizQuestions(parsedQuestions);
         return parsedQuestions;
     };
@@ -435,18 +334,16 @@ const ManageRoomV2: React.FC = () => {
     };
 
     const showSelectedQuestion = (questionIndex: number) => {
-        if (quiz?.content && quizQuestions) {
+        if (roomReady && quizQuestions?.[questionIndex]) {
             // Reset show answers state BEFORE changing question
             setShowCorrectAnswers(false);
             setCurrentQuestion(quizQuestions[questionIndex]);
-            if (quizMode === 'teacher') {
-                webSocketService.nextQuestion({
-                    roomName: formattedRoomName,
-                    questions: quizQuestions,
-                    questionIndex,
-                    isLaunch: false
-                });
-            }
+            webSocketService.nextQuestion({
+                roomName: formattedRoomName,
+                questions: quizQuestions,
+                questionIndex,
+                isLaunch: false
+            });
         }
     };
 
@@ -456,8 +353,13 @@ const ManageRoomV2: React.FC = () => {
 
     const handleFinishConfirm = () => {
         setShowFinishConfirm(false);
-        disconnectWebSocket();
-        navigate('/teacher/dashboard');
+        webSocketService.endQuiz(formattedRoomName, (ended) => {
+            if (ended) {
+                navigate('/teacher/dashboard');
+            } else {
+                alert('Impossible de confirmer la fin du quiz. Veuillez réessayer.');
+            }
+        });
     };
 
     const handleFinishCancel = () => {
@@ -465,7 +367,6 @@ const ManageRoomV2: React.FC = () => {
     };
 
     const handleReturn = () => {
-        disconnectWebSocket();
         navigate('/teacher/dashboard');
     };
 
@@ -485,7 +386,7 @@ const ManageRoomV2: React.FC = () => {
         localStorage.setItem('selectedRoomId', selectedRoomId);
 
         // Create WebSocket room and launch quiz immediately
-        createWebSocketRoom(selectedRoom.title);
+        createWebSocketRoom(selectedRoom);
     };
 
     if (!quiz) {
@@ -759,6 +660,7 @@ const ManageRoomV2: React.FC = () => {
                                 color="error"
                                 startIcon={<Stop />}
                                 onClick={finishQuiz}
+                                disabled={!roomReady}
                             >
                                 Terminer le quiz
                             </Button>

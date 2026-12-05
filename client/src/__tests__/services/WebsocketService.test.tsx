@@ -14,7 +14,9 @@ describe('WebSocketService', () => {
         mockSocket = {
             emit: jest.fn(),
             disconnect: jest.fn(),
-            connect: jest.fn()
+            connect: jest.fn(),
+            connected: true,
+            timeout: jest.fn().mockReturnThis(),
         };
 
         (io as jest.Mock).mockReturnValue(mockSocket);
@@ -78,8 +80,12 @@ describe('WebSocketService', () => {
         const roomName = 'testRoom';
 
         mockSocket = WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
-        WebsocketService.endQuiz(roomName);
-        expect(mockSocket.emit).toHaveBeenCalledWith('end-quiz', { roomName });
+        const onEnded = jest.fn();
+        WebsocketService.endQuiz(roomName, onEnded);
+        expect(mockSocket.emit).toHaveBeenCalledWith('end-quiz', { roomName }, expect.any(Function));
+        const [, , acknowledge] = (mockSocket.emit as jest.Mock).mock.calls[0];
+        acknowledge(null, true);
+        expect(onEnded).toHaveBeenCalledWith(true);
     });
 
     test('joinRoom should emit join-room event with correct parameters', () => {

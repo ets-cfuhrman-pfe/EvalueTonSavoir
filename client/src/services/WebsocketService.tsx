@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import { AnswerType } from 'src/pages/Student/JoinRoom/JoinRoomV2';
 import { QuestionType } from 'src/Types/QuestionType';
+import type { Answer, Student } from 'src/Types/StudentType';
 
 // Must (manually) sync these types to server/socket/socket.js
 
@@ -21,11 +22,16 @@ export type AnswerReceptionFromBackendType = {
 type QuizDelivery = { launchId?: string; recipientId?: string };
 
 export type QuizLaunch = { questions: QuestionType[]; quizTitle: string; launchId?: string };
+export type LiveQuizSnapshot = QuizLaunch & {
+    mode: 'teacher' | 'student';
+    currentQuestion: QuestionType;
+    students: (Omit<Student, 'answers'> & { answers: Pick<Answer, 'answer' | 'idQuestion'>[] })[];
+};
 
 class WebSocketService {
     private socket: Socket | null = null;
 
-    connect(backendUrl: string): Socket {
+    connect(backendUrl: string, token?: string | null): Socket {
         // console.log(`WebSocketService.connect('${backendUrl}')`);
 
         // // Ensure the URL uses wss: if the URL starts with https:
@@ -37,7 +43,8 @@ class WebSocketService {
 
         this.socket = io(url, {
             transports: ['websocket'],
-            reconnectionAttempts: 1
+            reconnectionAttempts: 1,
+            ...(token ? { auth: { token } } : {}),
         });
 
         return this.socket;
@@ -51,9 +58,9 @@ class WebSocketService {
         }
     }
 
-    createRoom(roomName: string) {
+    createRoom(room: string | { roomId: string; quizId: string; resumeOnly: boolean }) {
         if (this.socket) {
-            this.socket.emit('create-room', roomName); 
+            this.socket.emit('create-room', room);
         }
     }
 
@@ -78,7 +85,7 @@ class WebSocketService {
                 this.socket.emit('launch-teacher-mode', { roomName, questions, quizTitle, launchId, recipientId });
             }
             const question = questions[questionIndex];
-            this.socket.emit('next-question', { roomName, question, recipientId });
+            this.socket.emit('next-question', { roomName, question, recipientId, launchId });
         }
     }
 
@@ -89,10 +96,14 @@ class WebSocketService {
         }
     }
 
-    endQuiz(roomName: string) {
-        if (this.socket) {
-            this.socket.emit('end-quiz', { roomName });
+    endQuiz(roomName: string, onEnded: (ended: boolean) => void) {
+        if (!this.socket?.connected) {
+            onEnded(false);
+            return;
         }
+        this.socket.timeout(5000).emit('end-quiz', { roomName }, (error: Error | null, ended: boolean) => {
+            onEnded(!error && ended);
+        });
     }
 
     joinRoom(enteredRoomName: string, username: string) {
@@ -101,11 +112,14 @@ class WebSocketService {
         }
     }
 
-    submitAnswer(answerData: AnswerSubmissionToBackendType) {
-        if (this.socket) {
-            this.socket?.emit('submit-answer', answerData
-            );
+    submitAnswer(answerData: AnswerSubmissionToBackendType, onAccepted: (accepted: boolean) => void) {
+        if (!this.socket) {
+            onAccepted(false);
+            return;
         }
+        this.socket.timeout(5000).emit('submit-answer', answerData, (error: Error | null, accepted: boolean) => {
+            onAccepted(!error && accepted);
+        });
     }
 }
 
