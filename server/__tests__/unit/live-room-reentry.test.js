@@ -114,7 +114,8 @@ describe('live room teacher re-entry', () => {
     expect(student.connected).toBe(true);
   });
 
-  test('replaces the confirmed quiz while retaining the connected roster', async () => {
+  test('replaces the confirmed quiz and retains the roster when another owned room is unopened', async () => {
+    ownedRooms.push({ _id: 'unopened-room' });
     student.receive('submit-answer', { roomName, answer: [true], idQuestion: 2 });
     const owner = connectSocket('replacing-teacher', 'owner');
     await owner.receive('create-room', {
@@ -127,13 +128,12 @@ describe('live room teacher re-entry', () => {
     }));
   });
 
-  test.each(['idle room appeared', 'quiz changed'])('keeps the active quiz when the %s after confirmation', async (condition) => {
-    if (condition === 'idle room appeared') ownedRooms.push({ _id: 'another-room' });
+  test('keeps the active quiz when the confirmed launch ID is stale', async () => {
     const owner = connectSocket('replacing-teacher', 'owner');
     await owner.receive('create-room', {
       ...request, quizId: 'replacement-quiz', resumeOnly: false,
       replacement: {
-        expectedLaunchId: condition === 'quiz changed' ? 'old-launch' : 'launch',
+        expectedLaunchId: 'old-launch',
         launchId: 'next-launch', mode: 'teacher', questions, quizTitle: 'Next quiz',
       },
     });

@@ -147,11 +147,8 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
             socket.emit('create-failure', 'Impossible de lancer ce questionnaire.');
             return;
           }
-          const ownedRooms = await rooms.getUserRooms(owner.userId);
-          if (!socket.connected || requestId !== roomRequest) return;
-          if (liveRooms.get(room.roomId) !== room || room.deleting || room.quiz?.launchId !== expectedLaunchId ||
-              ownedRooms.some(candidate => !liveRooms.get(candidate._id.toString())?.quizId)) {
-            socket.emit('create-failure', 'L’état des salles a changé. Vérifiez les salles disponibles avant de relancer le quiz.', 'room-busy');
+          if (liveRooms.get(room.roomId) !== room || room.deleting || room.quiz?.launchId !== expectedLaunchId) {
+            socket.emit('create-failure', 'L’état de cette salle a changé. Vérifiez le quiz en cours avant de le remplacer.', 'room-busy');
             return;
           }
 
