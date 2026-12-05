@@ -196,4 +196,43 @@ describe('live room deletion coordination', () => {
     await teacher.receive('create-room', { roomId, quizId, resumeOnly: false });
     expect(teacher.emit).toHaveBeenCalledWith('create-success', roomName);
   });
+
+  test('controller releases the claim when the database delete throws', async () => {
+    const roomsModel = {
+      getOwner: jest.fn(async () => 'owner'),
+      delete: jest.fn(async () => { throw new Error('mongo unavailable'); }),
+    };
+    const controller = new RoomsController(roomsModel);
+    controller.liveRooms = liveRooms;
+
+    const next = jest.fn();
+    await controller.delete(
+      { params: { roomId }, user: { userId: 'owner' } },
+      { status: jest.fn().mockReturnThis(), json: jest.fn() },
+      next
+    );
+
+    expect(next).toHaveBeenCalledWith(expect.any(Error));
+
+    const teacher = connectSocket('teacher', 'owner');
+    await teacher.receive('create-room', { roomId, quizId, resumeOnly: false });
+    expect(teacher.emit).toHaveBeenCalledWith('create-success', roomName);
+  });
+
+  test('rename updates the live room title used by waiting students', async () => {
+    const student = connectSocket('student');
+    await student.receive('join-room', { enteredRoomName: roomName, username: 'Student' });
+
+    getContent.mockResolvedValue({ _id: roomId, title: 'RENAMED ROOM', userId: 'owner' });
+    liveRooms.renameRoom(roomId, 'renamed room');
+
+    const teacher = connectSocket('teacher', 'owner');
+    await teacher.receive('create-room', { roomId, quizId, resumeOnly: false });
+    expect(teacher.emit).toHaveBeenCalledWith(
+      'create-success',
+      'RENAMED ROOM',
+      null,
+      [expect.objectContaining({ room: 'RENAMED ROOM' })]
+    );
+  });
 });

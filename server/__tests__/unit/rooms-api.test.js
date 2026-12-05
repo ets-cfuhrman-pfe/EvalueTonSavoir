@@ -490,13 +490,13 @@ describe("Rooms API Integration Tests", () => {
 
       expect(mockRoomsModel.getOwner).toHaveBeenCalledWith(roomId);
       expect(mockRoomsModel.roomExists).toHaveBeenCalledWith(
-        newTitle,
+        newTitle.toUpperCase(),
         "user123"
       );
       expect(mockRoomsModel.rename).toHaveBeenCalledWith(
         roomId,
         "user123",
-        newTitle
+        newTitle.toUpperCase()
       );
     });
 

@@ -1,5 +1,8 @@
 const ObjectId = require("mongodb").ObjectId;
 
+const isDuplicateKeyError = (error) =>
+  error?.code === 11000 || error?.code === 11001;
+
 class Rooms 
 {
   constructor(db) 
@@ -7,12 +10,53 @@ class Rooms
     this.db = db;
   }
 
+  async ensureIndexes() {
+    await this.db.connect();
+    const roomsCollection = this.db.getConnection().collection("rooms");
+
+    // Normalize legacy titles so uniqueness is case-insensitive per teacher.
+    const rooms = await roomsCollection.find({}, { projection: { title: 1 } }).toArray();
+    for (const room of rooms) {
+      const normalizedTitle = typeof room.title === "string" ? room.title.toUpperCase().trim() : "";
+      if (room.title !== normalizedTitle) {
+        await roomsCollection.updateOne({ _id: room._id }, { $set: { title: normalizedTitle } });
+      }
+    }
+
+    // Keep the oldest room when duplicates already exist for the same teacher + title.
+    const duplicates = await roomsCollection.aggregate([
+      {
+        $group: {
+          _id: { userId: "$userId", title: "$title" },
+          ids: { $push: "$_id" },
+          count: { $sum: 1 },
+        },
+      },
+      { $match: { count: { $gt: 1 } } },
+    ]).toArray();
+
+    for (const duplicate of duplicates) {
+      const sortedIds = [...duplicate.ids].sort((a, b) => String(a).localeCompare(String(b)));
+      const [, ...extraIds] = sortedIds;
+      if (extraIds.length) {
+        await roomsCollection.deleteMany({ _id: { $in: extraIds } });
+      }
+    }
+
+    await roomsCollection.createIndex(
+      { userId: 1, title: 1 },
+      { unique: true, name: "userId_title_unique" }
+    );
+  }
+
   async create(title, userId) {
     if (!title || !userId) {
       throw new Error("Missing required parameter(s)");
     }
 
-    const exists = await this.roomExists(title, userId);
+    const normalizedTitle = title.toUpperCase().trim();
+
+    const exists = await this.roomExists(normalizedTitle, userId);
     if (exists) {
       throw new Error("Room already exists");
     }
@@ -23,13 +67,19 @@ class Rooms
 
     const newRoom = {
       userId: userId,
-      title: title,
+      title: normalizedTitle,
       created_at: new Date(),
     };
 
-    const result = await roomsCollection.insertOne(newRoom);
-
-    return result.insertedId;
+    try {
+      const result = await roomsCollection.insertOne(newRoom);
+      return result.insertedId;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new Error("Room already exists");
+      }
+      throw error;
+    }
   }
 
   async getUserRooms(userId) 
@@ -79,7 +129,8 @@ class Rooms
 
   async findByTitle(title) {
     await this.db.connect();
-    return this.db.getConnection().collection('rooms').find({ title }).limit(2).toArray();
+    const normalizedTitle = typeof title === "string" ? title.toUpperCase().trim() : title;
+    return this.db.getConnection().collection('rooms').find({ title: normalizedTitle }).limit(2).toArray();
   }
 
   async delete(roomId) 
@@ -108,27 +159,37 @@ class Rooms
       return false;
     }
 
+    const normalizedTitle = newTitle.toUpperCase().trim();
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
     const roomsCollection = conn.collection("rooms");
 
     const existingRoom = await roomsCollection.findOne({
-      title: newTitle,
+      title: normalizedTitle,
       userId: userId,
+      _id: { $ne: ObjectId.createFromHexString(roomId) },
     });
 
     if (existingRoom)
-      throw new Error(`Room with name '${newTitle}' already exists.`);
+      throw new Error("Room already exists");
 
-    const result = await roomsCollection.updateOne(
-      { _id: ObjectId.createFromHexString(roomId), userId: userId },
-      { $set: { title: newTitle } }
-    );
+    try {
+      const result = await roomsCollection.updateOne(
+        { _id: ObjectId.createFromHexString(roomId), userId: userId },
+        { $set: { title: normalizedTitle } }
+      );
 
-    if (result.modifiedCount != 1) return false;
+      if (result.matchedCount !== 1) return false;
 
-    return true;
+      return true;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new Error("Room already exists");
+      }
+      throw error;
+    }
   }
 
   async roomExists(title, userId) 
@@ -138,7 +199,7 @@ class Rooms
       await this.db.connect();
       const conn = this.db.getConnection();
       const existingRoom = await conn.collection("rooms").findOne({
-        title: title.toUpperCase(),
+        title: title.toUpperCase().trim(),
         userId: userId,
       });
       return !!existingRoom;

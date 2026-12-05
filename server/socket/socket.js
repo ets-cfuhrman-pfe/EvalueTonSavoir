@@ -10,7 +10,8 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
   const ownerChannel = ownerId => `teacher-rooms:${ownerId}`;
   const describeRoom = room => ({
     roomId: room.roomId,
-    quizId: room.quiz ? room.quizId : undefined,
+    // quizId alone means the teacher opened the room and a launch is pending or active
+    quizId: room.quizId,
     quizTitle: room.quiz?.quizTitle,
     launchId: room.quiz?.launchId,
     participantCount: [...room.students.values()].filter(student => student.isConnected).length,
@@ -176,6 +177,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
         joinManagedRoom(room);
         room.quizId = quizId;
         room.teachers.add(socket.id);
+        publishRoom(room);
         sendRoomState(room);
       } catch {
         if (requestId === roomRequest) socket.emit('create-failure', 'Impossible d’ouvrir cette salle. Vérifiez votre connexion.');
@@ -336,6 +338,13 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
 
   return {
     isQuizRunning: roomId => Boolean(liveRooms.get(roomId)?.quizId),
+    renameRoom: (roomId, title) => {
+      const room = liveRooms.get(roomId);
+      if (!room || room.deleting || typeof title !== 'string' || !title) return;
+      room.title = title.toUpperCase().trim();
+      for (const student of room.students.values()) student.room = room.title;
+      publishRoom(room);
+    },
     // Claim the live-room slot before async DB deletion so a concurrent launch cannot
     // attach a quiz to a room whose database record is about to disappear.
     claimForDeletion: roomId => {

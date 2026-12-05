@@ -41,8 +41,16 @@ class RoomsController {
       }
 
       const createStartTime = Date.now();
-      // Rooms.create() returns the inserted ObjectId directly (not { insertedId })
-      const roomId = String(await this.rooms.create(normalizedTitle, req.user.userId));
+      let roomId;
+      try {
+        // Rooms.create() returns the inserted ObjectId directly (not { insertedId })
+        roomId = String(await this.rooms.create(normalizedTitle, req.user.userId));
+      } catch (error) {
+        if (error?.message === 'Room already exists') {
+          throw new AppError(ROOM_ALREADY_EXISTS);
+        }
+        throw error;
+      }
       const createTime = Date.now() - createStartTime;
       const totalTime = Date.now() - existsStartTime;
 
@@ -130,17 +138,22 @@ class RoomsController {
         return res.status(409).json({ message: 'Terminez le quiz avant de supprimer cette salle.' });
       }
 
-      const result = await this.rooms.delete(roomId);
+      let claimed = Boolean(this.liveRooms);
+      try {
+        const result = await this.rooms.delete(roomId);
 
-      if (!result) {
-        this.liveRooms?.releaseDeletionClaim(roomId);
-        throw new AppError(DELETE_ROOM_ERROR);
+        if (!result) {
+          throw new AppError(DELETE_ROOM_ERROR);
+        }
+        this.liveRooms?.finalizeDeletion(roomId);
+        claimed = false;
+
+        return res.status(200).json({
+          message: "Salle supprimé avec succès.",
+        });
+      } finally {
+        if (claimed) this.liveRooms?.releaseDeletionClaim(roomId);
       }
-      this.liveRooms?.finalizeDeletion(roomId);
-
-      return res.status(200).json({
-        message: "Salle supprimé avec succès.",
-      });
     } catch (error) {
       return next(error);
     }
@@ -154,23 +167,34 @@ class RoomsController {
         throw new AppError(MISSING_REQUIRED_PARAMETER);
       }
 
+      const normalizedTitle = newTitle.toUpperCase().trim();
+
       const owner = await this.rooms.getOwner(roomId);
 
       if (owner != req.user.userId) {
         throw new AppError(ROOM_NOT_FOUND);
       }
 
-      const exists = await this.rooms.roomExists(newTitle, req.user.userId);
+      const exists = await this.rooms.roomExists(normalizedTitle, req.user.userId);
 
       if (exists) {
         throw new AppError(ROOM_ALREADY_EXISTS);
       }
 
-      const result = await this.rooms.rename(roomId, req.user.userId, newTitle);
+      let result;
+      try {
+        result = await this.rooms.rename(roomId, req.user.userId, normalizedTitle);
+      } catch (error) {
+        if (error?.message === 'Room already exists') {
+          throw new AppError(ROOM_ALREADY_EXISTS);
+        }
+        throw error;
+      }
 
       if (!result) {
         throw new AppError(UPDATE_ROOM_ERROR);
       }
+      this.liveRooms?.renameRoom?.(roomId, normalizedTitle);
 
       return res.status(200).json({
         message: "Salle mis à jour avec succès.",
