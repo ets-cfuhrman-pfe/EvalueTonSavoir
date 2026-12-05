@@ -541,7 +541,9 @@ const DashboardV2: React.FC<{ headerRoomSlot?: HTMLDivElement | null }> = ({ hea
                         if (latestRoomId && userRooms.some((room) => room._id === latestRoomId)) {
                             setSelectedRoomId(latestRoomId);
                         } else if (userRooms.length > 0) {
-                            setSelectedRoomId(userRooms[userRooms.length - 1]._id);
+                            const fallbackRoomId = userRooms[userRooms.length - 1]._id;
+                            setSelectedRoomId(fallbackRoomId);
+                            localStorage.setItem('selectedRoomId', fallbackRoomId);
                         }
                     }
                 } catch (error) {

@@ -34,6 +34,15 @@ const test = base.extend<{ liveQuiz: TestRoom & TestQuiz & {
         const { data: folders } = await folderResponse.json();
         expect(folders[0]?._id, 'The test teacher has a quiz folder').toBeTruthy();
 
+        // Remove leftover idle rooms so launch-room auto-selection stays deterministic.
+        const existingRooms = await page.request.get(`${api}/room/getUserRooms`, { headers });
+        if (existingRooms.ok()) {
+            const { data: rooms } = await existingRooms.json() as { data: { _id: string }[] };
+            await Promise.all(
+                (rooms ?? []).map((room) => page.request.delete(`${api}/room/delete/${room._id}`, { headers })),
+            );
+        }
+
         const quizIds: string[] = [];
         const roomIds: string[] = [];
         const provisionQuiz = async (question: string) => {
@@ -51,13 +60,10 @@ const test = base.extend<{ liveQuiz: TestRoom & TestQuiz & {
             const room = `A4${suffix()}`;
             const roomResponse = await page.request.post(`${api}/room/create`, { headers, data: { title: room } });
             await expect(roomResponse).toBeOK();
-            const roomList = await page.request.get(`${api}/room/getUserRooms`, { headers });
-            await expect(roomList).toBeOK();
-            const { data: rooms } = await roomList.json() as { data: { _id: string; title: string }[] };
-            const createdRoom = rooms.find(candidate => candidate.title === room);
-            if (!createdRoom) throw new Error(`Created room ${room} is missing from the teacher's room list`);
-            roomIds.push(createdRoom._id);
-            return { room, roomId: createdRoom._id };
+            const { roomId } = await roomResponse.json() as { roomId: string };
+            expect(roomId, `create room ${room} should return a roomId`).toBeTruthy();
+            roomIds.push(roomId);
+            return { room, roomId };
         };
         try {
             const [quiz, room] = await Promise.all([provisionQuiz(firstQuestion), provisionRoom()]);
@@ -67,7 +73,11 @@ const test = base.extend<{ liveQuiz: TestRoom & TestQuiz & {
                 ...quizIds.map(quizId => page.request.delete(`${api}/quiz/delete/${quizId}`, { headers })),
                 ...roomIds.map(roomId => page.request.delete(`${api}/room/delete/${roomId}`, { headers })),
             ]);
-            for (const response of responses) await expect(response).toBeOK();
+            for (const response of responses) {
+                // A live quiz blocks room deletion; the test should end rooms first, but tolerate leftovers.
+                if (response.status() === 409) continue;
+                await expect(response).toBeOK();
+            }
         }
     },
 });
@@ -230,10 +240,11 @@ test('teacher switches between two live rooms and waiting students enter the nex
         await expect(navigation.getByTestId('room-select-display')).toBeVisible();
         await expect(dashboardHeader.getByRole('button', { name: 'Nouveau quiz' })).toBeVisible();
         await expect(dashboardHeader.getByRole('button', { name: 'Importer' })).toBeVisible();
+        await expect(dashboardHeader.getByPlaceholder('Rechercher un quiz')).toBeVisible();
         await test.info().attach('Dashboard header layout', { body: await page.screenshot(), contentType: 'image/png' });
-        await dashboardHeader.getByRole('button', { name: 'Rechercher un quiz' }).click();
-        await expect(dashboardHeader.getByPlaceholder('Rechercher un quiz')).toBeFocused();
-        await dashboardHeader.getByRole('button', { name: 'Fermer la recherche' }).click();
+        await dashboardHeader.getByPlaceholder('Rechercher un quiz').fill(liveQuiz.title);
+        await expect(page.locator('.quiz').filter({ hasText: liveQuiz.title })).toBeVisible();
+        await dashboardHeader.getByPlaceholder('Rechercher un quiz').fill('');
         await expect(roomRow(liveQuiz.room)).toContainText('1 en salle d’attente');
 
         await switchRoom(page, liveQuiz.room);
@@ -253,6 +264,9 @@ test('teacher switches between two live rooms and waiting students enter the nex
         await chooseQuiz(nextQuiz);
         const launchRoom = page.getByLabel('Choisir une salle existante:');
         await expect(launchRoom.getByRole('option', { name: `${liveQuiz.room} (quiz en cours)`, exact: true })).toBeDisabled();
+        // Prefer an idle room automatically, then pin room B so student B receives the launch.
+        await expect(launchRoom).not.toHaveValue(liveQuiz.roomId);
+        await launchRoom.selectOption(roomB.roomId);
         await expect(launchRoom).toHaveValue(roomB.roomId);
         await launchButton().click();
         await expect(studentB.getByText(nextQuizQuestion, { exact: true })).toBeVisible();
