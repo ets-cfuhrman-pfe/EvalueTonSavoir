@@ -76,7 +76,6 @@ const ManageRoomV2: React.FC = () => {
     const [rooms, setRooms] = useState<RoomType[]>([]);
     const [selectedRoomId, setSelectedRoomId] = useState<string>('');
     const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>({});
-    const [roomStatusReady, setRoomStatusReady] = useState(false);
     const [launchError, setLaunchError] = useState('');
     const [replacementTarget, setReplacementTarget] = useState<{ room: RoomType; launchId: string; quizTitle?: string }>();
     const idleRoom = rooms.find(room => !roomStatuses[room._id]?.quizId);
@@ -195,13 +194,9 @@ const ManageRoomV2: React.FC = () => {
     useEffect(() => {
         if (roomToResume || formattedRoomName) return;
         const token = ApiService.getToken();
-        if (!token) {
-            setRoomStatusReady(true);
-            return;
-        }
+        if (!token) return;
         return webSocketService.watchRooms(ENV_VARIABLES.VITE_BACKEND_URL, token, rooms => {
             setRoomStatuses(Object.fromEntries(rooms.map(room => [room.roomId, room])));
-            setRoomStatusReady(true);
         }, room => {
             setRoomStatuses(previous => ({ ...previous, [room.roomId]: room }));
         });
@@ -527,7 +522,7 @@ const ManageRoomV2: React.FC = () => {
                                     <button
                                         className="btn btn-primary w-100 d-flex align-items-center justify-content-center fs-4 mb-4"
                                         onClick={handleLaunchQuiz}
-                                        disabled={!launchRoomId || !roomStatusReady}
+                                        disabled={!launchRoomId}
                                     >
                                         Lancer le quiz
                                     </button>
@@ -640,7 +635,7 @@ const ManageRoomV2: React.FC = () => {
                                     <button
                                         className="btn btn-primary w-100 d-flex align-items-center justify-content-center fs-4"
                                         onClick={handleLaunchQuiz}
-                                        disabled={!launchRoomId || !roomStatusReady}
+                                        disabled={!launchRoomId}
                                     >
                                         Lancer le quiz
                                     </button>

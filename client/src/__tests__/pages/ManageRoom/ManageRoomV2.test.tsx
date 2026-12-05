@@ -316,6 +316,29 @@ describe('ManageRoomV2 Component', () => {
   });
 
   describe('WebSocket Integration', () => {
+    test('attempts a normal launch without a room status snapshot and handles a busy-room rejection', async () => {
+      mockApiService.getToken.mockReturnValueOnce('teacher-token').mockReturnValueOnce('teacher-token');
+      mockWebSocketService.watchRooms.mockReturnValueOnce(jest.fn());
+      renderComponent();
+
+      await screen.findByRole('combobox');
+      expect(mockWebSocketService.watchRooms).toHaveBeenCalled();
+      const launchButtons = screen.getAllByRole('button', { name: 'Lancer le quiz' });
+      launchButtons.forEach(button => expect(button).toBeEnabled());
+      fireEvent.click(launchButtons[0]);
+
+      const connect = mockSocket.on.mock.calls.find(([event]) => event === 'connect')?.[1];
+      act(() => connect());
+      expect(mockWebSocketService.createRoom).toHaveBeenCalledWith({
+        roomId: 'room1', quizId: 'quiz1', resumeOnly: false,
+      });
+
+      const createFailure = mockSocket.on.mock.calls.find(([event]) => event === 'create-failure')?.[1];
+      act(() => createFailure('Un quiz est déjà en cours dans cette salle.', 'room-busy'));
+      expect(await screen.findByRole('status')).toHaveTextContent('Un quiz est déjà en cours dans cette salle.');
+      expect(screen.queryByRole('dialog', { name: 'Remplacer le quiz en cours ?' })).not.toBeInTheDocument();
+    });
+
     test('should confirm replacement of an explicitly selected active room while another room is idle', async () => {
       mockApiService.getToken.mockReturnValueOnce('teacher-token');
       mockWebSocketService.watchRooms.mockImplementationOnce((_url, _token, onSnapshot) => {
