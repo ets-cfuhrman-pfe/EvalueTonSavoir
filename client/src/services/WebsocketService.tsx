@@ -22,6 +22,13 @@ export type AnswerReceptionFromBackendType = {
 
 type QuizDelivery = { launchId?: string; recipientId?: string };
 
+function definedQuizDelivery({ launchId, recipientId }: QuizDelivery = {}): QuizDelivery {
+    return {
+        ...(launchId !== undefined ? { launchId } : {}),
+        ...(recipientId !== undefined ? { recipientId } : {}),
+    };
+}
+
 export type QuizLaunch = { questions: QuestionType[]; quizTitle: string; launchId?: string };
 export type RoomStatus = {
     roomId: string;
@@ -98,25 +105,26 @@ class WebSocketService {
 
     nextQuestion(args: {roomName: string, questions: QuestionType[] | undefined, questionIndex: number, isLaunch: boolean, quizTitle?: string} & QuizDelivery) {
         // deconstruct args
-        const { roomName, questions, questionIndex, isLaunch, quizTitle, launchId, recipientId } = args;
+        const { roomName, questions, questionIndex, isLaunch, quizTitle } = args;
         console.log('WebsocketService: nextQuestion', roomName, questions, questionIndex, isLaunch);
         if (!questions || !questions[questionIndex]) {
             throw new Error('WebsocketService: nextQuestion: question is null');
         }
         
         if (this.socket) {
+            const delivery = definedQuizDelivery(args);
             if (isLaunch) {
-                this.socket.emit('launch-teacher-mode', { roomName, questions, quizTitle, launchId, recipientId });
+                this.socket.emit('launch-teacher-mode', { roomName, questions, quizTitle, ...delivery });
             }
             const question = questions[questionIndex];
-            this.socket.emit('next-question', { roomName, question, recipientId, launchId });
+            this.socket.emit('next-question', { roomName, question, ...delivery });
         }
     }
 
     launchStudentModeQuiz(roomName: string, questions: unknown, quizTitle?: string, delivery?: QuizDelivery) {
         console.log('WebsocketService: launchStudentModeQuiz', roomName, questions, this.socket);
         if (this.socket) {
-            this.socket.emit('launch-student-mode', { roomName, questions, quizTitle, ...delivery });
+            this.socket.emit('launch-student-mode', { roomName, questions, quizTitle, ...definedQuizDelivery(delivery) });
         }
     }
 
