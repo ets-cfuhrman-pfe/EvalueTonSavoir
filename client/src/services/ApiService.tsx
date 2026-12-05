@@ -1147,36 +1147,14 @@ public async login(email: string, password: string): Promise<any> {
 
             if (axios.isAxiosError(error)) {
                 const err = error as AxiosError;
-                const data = err.response?.data as { error: string } | undefined;
+                const data = err.response?.data as { message?: string; error?: string } | undefined;
                 const url = err.config?.url || 'URL inconnue';
-                return data?.error || `Erreur serveur inconnue lors de la requête (${url}).`;
+                return data?.message || data?.error || `Erreur serveur inconnue lors de la requête (${url}).`;
             }
 
             return `Une erreur inattendue s'est produite.`
         }
     }
-
-    public async getRoomContent(roomId: string): Promise<RoomType> {
-        try {
-          const url = this.constructRequestUrl(`/room/${roomId}`);
-          const headers = this.constructRequestHeaders();
-
-          const response = await axios.get<{ data: RoomType }>(url, { headers });
-
-          if (response.status !== 200) {
-            throw new Error(`Failed to get room: ${response.status}`);
-          }
-
-          return response.data.data;
-
-        } catch (error) {
-          if (axios.isAxiosError(error)) {
-            const serverError = error.response?.data?.error;
-            throw new Error(serverError || 'Erreur serveur inconnue');
-          }
-          throw new Error('Erreur réseau');
-        }
-      }
 
     public async getRoomTitleByUserId(userId: string): Promise<string[] | string> {
         try {
@@ -1198,34 +1176,8 @@ public async login(email: string, password: string): Promise<any> {
             console.log("Error details: ", error);
             if (axios.isAxiosError(error)) {
                 const err = error as AxiosError;
-                const data = err.response?.data as { error: string } | undefined;
-                return data?.error || 'Erreur serveur inconnue lors de la requête.';
-            }
-            return `Une erreur inattendue s'est produite.`;
-        }
-    }
-    public async getRoomTitle(roomId: string): Promise<string> {
-        try {
-            if (!roomId) {
-                throw new Error(`L'ID de la salle est requis.`);
-            }
-
-            const url: string = this.constructRequestUrl(`/room/getRoomTitle/${roomId}`);
-            const headers = this.constructRequestHeaders();
-
-            const result: AxiosResponse = await axios.get(url, { headers });
-
-            if (result.status !== 200) {
-                throw new Error(`L'obtention du titre de la salle a échoué. Status: ${result.status}`);
-            }
-
-            return result.data.title;
-        } catch (error) {
-            console.log("Error details: ", error);
-            if (axios.isAxiosError(error)) {
-                const err = error as AxiosError;
-                const data = err.response?.data as { error: string } | undefined;
-                return data?.error || 'Erreur serveur inconnue lors de la requête.';
+                const data = err.response?.data as { message?: string; error?: string } | undefined;
+                return data?.message || data?.error || 'Erreur serveur inconnue lors de la requête.';
             }
             return `Une erreur inattendue s'est produite.`;
         }
@@ -1241,7 +1193,7 @@ public async login(email: string, password: string): Promise<any> {
             const body = { title };
 
             const result = await axios.post<{ roomId: string }>(url, body, { headers });
-            return `Salle créée avec succès. ID de la salle: ${result.data.roomId}`;
+            return result.data.roomId;
 
         } catch (error) {
             if (axios.isAxiosError(error)) {
@@ -1281,8 +1233,8 @@ public async login(email: string, password: string): Promise<any> {
             console.log("Error details: ", error);
             if (axios.isAxiosError(error)) {
                 const err = error as AxiosError;
-                const data = err.response?.data as { error: string } | undefined;
-                return data?.error || 'Erreur serveur inconnue lors de la suppression de la salle.';
+                const data = err.response?.data as { message?: string; error?: string } | undefined;
+                return data?.message || data?.error || 'Erreur serveur inconnue lors de la suppression de la salle.';
             }
             return `Une erreur inattendue s'est produite.`;
         }
@@ -1309,8 +1261,8 @@ public async login(email: string, password: string): Promise<any> {
             console.log("Error details: ", error);
             if (axios.isAxiosError(error)) {
                 const err = error as AxiosError;
-                const data = err.response?.data as { error: string } | undefined;
-                return data?.error || 'Erreur serveur inconnue lors de la mise à jour du titre.';
+                const data = err.response?.data as { message?: string; error?: string } | undefined;
+                return data?.message || data?.error || 'Erreur serveur inconnue lors de la mise à jour du titre.';
             }
             return `Une erreur inattendue s'est produite.`;
         }

@@ -99,6 +99,18 @@ describe("Rooms", () => {
       });
       expect(result).toBe(userId);
     });
+
+    it("should return null when the room does not exist", async () => {
+      const roomId = "60c72b2f9b1d8b3a4c8e4d3b";
+      collection.findOne.mockResolvedValue(null);
+
+      expect(await rooms.getOwner(roomId)).toBeNull();
+    });
+
+    it("should return null for invalid room ids", async () => {
+      expect(await rooms.getOwner("bad-id")).toBeNull();
+      expect(collection.findOne).not.toHaveBeenCalled();
+    });
   });
 
   describe("delete", () => {
@@ -221,43 +233,6 @@ describe("Rooms", () => {
     });
   });
   
-  describe("getRoomById", () => {
-    it("should return a room by ID", async () => {
-      const roomId = "60c72b2f9b1d8b3a4c8e4d3b";
-      const room = {
-        _id: new ObjectId(roomId),
-        title: "test room",
-      };
-
-      collection.findOne.mockResolvedValue(room);
-
-      const result = await rooms.getRoomById(roomId);
-
-      expect(db.connect).toHaveBeenCalled();
-      expect(db.collection).toHaveBeenCalledWith("rooms");
-      expect(collection.findOne).toHaveBeenCalledWith({
-        _id: new ObjectId(roomId),
-      });
-      expect(result).toEqual(room);
-    });
-
-    it("should throw an error if the room does not exist", async () => {
-      const roomId = "60c72b2f9b1d8b3a4c8e4d3b";
-
-      collection.findOne.mockResolvedValue(null);
-
-      await expect(rooms.getRoomById(roomId)).rejects.toThrowError(
-        new Error(`Room ${roomId} not found`, 404)
-      );
-
-      expect(db.connect).toHaveBeenCalled();
-      expect(db.collection).toHaveBeenCalledWith("rooms");
-      expect(collection.findOne).toHaveBeenCalledWith({
-        _id: new ObjectId(roomId),
-      });
-    });
-  });
-
   describe("Room Field Length Validation", () => {
     describe("Room name length validation", () => {
       it("should accept room names with valid lengths", () => {

@@ -46,6 +46,10 @@ class Rooms
 
   async getOwner(roomId) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return null;
+    }
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
@@ -55,7 +59,7 @@ class Rooms
       _id: ObjectId.createFromHexString(roomId),
     });
 
-    return room.userId;
+    return room ? room.userId : null;
   }
 
   async getContent(roomId) 
@@ -80,6 +84,10 @@ class Rooms
 
   async delete(roomId) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return false;
+    }
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
@@ -96,6 +104,10 @@ class Rooms
 
   async rename(roomId, userId, newTitle) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return false;
+    }
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
@@ -134,44 +146,6 @@ class Rooms
     {
       throw new Error(`Database error (${error})`);
     }
-  }
-  async getRoomById(roomId) 
-  {
-    await this.db.connect();
-    const conn = this.db.getConnection();
-
-    const roomsCollection = conn.collection("rooms");
-
-    const room = await roomsCollection.findOne({
-      _id: ObjectId.createFromHexString(roomId),
-    });
-
-    if (!room) throw new Error(`Room ${roomId} not found`, 404);
-
-    return room;
-  }
-
-  async getRoomWithContent(roomId) 
-  {
-    const room = await this.getRoomById(roomId);
-
-    const content = await this.getContent(roomId);
-
-    return {
-      ...room,
-      content: content,
-    };
-  }
-  async getRoomTitleByUserId(userId) 
-  {
-    await this.db.connect();
-    const conn = this.db.getConnection();
-
-    const roomsCollection = conn.collection("rooms");
-
-    const rooms = await roomsCollection.find({ userId: userId }).toArray();
-
-    return rooms.map((room) => room.title);
   }
 }
 

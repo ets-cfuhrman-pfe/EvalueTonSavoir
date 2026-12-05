@@ -41,11 +41,9 @@ const asyncHandler = require("../../routers/routerUtils");
 const mockRoomsModel = {
   create: jest.fn(),
   getUserRooms: jest.fn(),
-  getContent: jest.fn(),
   getOwner: jest.fn(),
   delete: jest.fn(),
   rename: jest.fn(),
-  getRoomById: jest.fn(),
   roomExists: jest.fn(),
 };
 
@@ -88,19 +86,9 @@ const createTestApp = () => {
     asyncHandler(roomsController.getUserRooms)
   );
   app.get(
-    "/api/room/getRoomTitle/:roomId",
-    jwtMiddleware.authenticate,
-    asyncHandler(roomsController.getRoomTitle)
-  );
-  app.get(
     "/api/room/getRoomTitleByUserId/:userId",
     jwtMiddleware.authenticate,
     asyncHandler(roomsController.getRoomTitleByUserId)
-  );
-  app.get(
-    "/api/room/getRoomContent/:roomId",
-    jwtMiddleware.authenticate,
-    asyncHandler(roomsController.getRoomContent)
   );
   app.delete(
     "/api/room/delete/:roomId",
@@ -144,7 +132,7 @@ describe("Rooms API Integration Tests", () => {
   describe("POST /api/room/create", () => {
     it("should create a room successfully", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room123" });
+      mockRoomsModel.create.mockResolvedValue("room123");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -274,7 +262,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should accept title with accented characters", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room124" });
+      mockRoomsModel.create.mockResolvedValue("room124");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -287,7 +275,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should accept title with various accents", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room125" });
+      mockRoomsModel.create.mockResolvedValue("room125");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -320,7 +308,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should accept valid title with mixed characters", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room123" });
+      mockRoomsModel.create.mockResolvedValue("room123");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -333,7 +321,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should handle minimum valid title length", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room123" });
+      mockRoomsModel.create.mockResolvedValue("room123");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -346,7 +334,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should handle maximum valid title length", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room123" });
+      mockRoomsModel.create.mockResolvedValue("room123");
 
       const maxValidTitle = "A".repeat(25); // Room validation: max is 25
 
@@ -361,7 +349,7 @@ describe("Rooms API Integration Tests", () => {
 
     it("should handle title with numbers and special allowed characters", async () => {
       mockRoomsModel.roomExists.mockResolvedValue(false);
-      mockRoomsModel.create.mockResolvedValue({ insertedId: "room123" });
+      mockRoomsModel.create.mockResolvedValue("room123");
 
       const response = await request(app)
         .post("/api/room/create")
@@ -433,42 +421,6 @@ describe("Rooms API Integration Tests", () => {
     });
   });
 
-  describe("GET /api/room/getRoomContent/:roomId", () => {
-    it("should return room content successfully", async () => {
-      const roomId = "room123";
-      const mockContent = {
-        _id: roomId,
-        title: "Test Room",
-        content: "Room content",
-      };
-      mockRoomsModel.getContent.mockResolvedValue(mockContent);
-
-      const response = await request(app)
-        .get(`/api/room/getRoomContent/${roomId}`)
-        .set("Authorization", `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(response.body).toEqual({
-        data: mockContent,
-      });
-
-      expect(mockRoomsModel.getContent).toHaveBeenCalledWith(roomId);
-    });
-
-    it("should return 500 when content not found", async () => {
-      const roomId = "room123";
-      mockRoomsModel.getContent.mockResolvedValue(null);
-
-      const response = await request(app)
-        .get(`/api/room/getRoomContent/${roomId}`)
-        .set("Authorization", `Bearer ${authToken}`)
-        .expect(500);
-
-      expect(response.body.message).toBe(
-        "Une erreur s'est produite lors de la récupération de la salle."
-      );
-    });
-  });
   describe("DELETE /api/room/delete/:roomId", () => {
     it("should delete room successfully", async () => {
       const roomId = "room123";
@@ -644,39 +596,6 @@ describe("Rooms API Integration Tests", () => {
       expect(response.body.message).toContain("mis à jour avec succès");
     });
   });
-  describe("GET /api/room/getRoomTitle/:roomId", () => {
-    it("should return room title successfully", async () => {
-      const roomId = "room123";
-      const mockRoom = { _id: roomId, title: "Test Room Title" };
-      mockRoomsModel.getRoomById.mockResolvedValue(mockRoom);
-
-      const response = await request(app)
-        .get(`/api/room/getRoomTitle/${roomId}`)
-        .set("Authorization", `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(response.body).toEqual({
-        title: "Test Room Title",
-      });
-
-      expect(mockRoomsModel.getRoomById).toHaveBeenCalledWith(roomId);
-    });
-
-    it("should return 404 when room not found", async () => {
-      const roomId = "room123";
-      mockRoomsModel.getRoomById.mockResolvedValue(new Error("Room not found"));
-
-      const response = await request(app)
-        .get(`/api/room/getRoomTitle/${roomId}`)
-        .set("Authorization", `Bearer ${authToken}`)
-        .expect(404);
-
-      expect(response.body.message).toBe(
-        "Aucune salle trouvée avec cet identifiant."
-      );
-    });
-  });
-
   describe("GET /api/room/getRoomTitleByUserId/:userId", () => {
     it("should return room titles by user id successfully", async () => {
       const userId = "user123";

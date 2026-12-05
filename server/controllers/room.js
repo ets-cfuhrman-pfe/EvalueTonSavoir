@@ -3,7 +3,6 @@ const {
   MISSING_REQUIRED_PARAMETER,
   ROOM_NOT_FOUND,
   ROOM_ALREADY_EXISTS,
-  GETTING_ROOM_ERROR,
   DELETE_ROOM_ERROR,
   UPDATE_ROOM_ERROR,
 } = require("../constants/errorCodes");
@@ -11,7 +10,6 @@ const {
 class RoomsController {
   constructor(roomsModel) {
     this.rooms = roomsModel;
-    this.getRoomTitle = this.getRoomTitle.bind(this);
   }
 
   create = async (req, res, next) => {
@@ -43,21 +41,22 @@ class RoomsController {
       }
 
       const createStartTime = Date.now();
-      const result = await this.rooms.create(normalizedTitle, req.user.userId);
+      // Rooms.create() returns the inserted ObjectId directly (not { insertedId })
+      const roomId = String(await this.rooms.create(normalizedTitle, req.user.userId));
       const createTime = Date.now() - createStartTime;
       const totalTime = Date.now() - existsStartTime;
 
       // Log successful room creation
       if (req.logDbOperation) {
         req.logDbOperation('insert', 'rooms', createTime, true, {
-          roomId: result.insertedId,
+          roomId,
           roomTitle: normalizedTitle
         });
       }
       
       if (req.logAction) {
         req.logAction('room_created', {
-          roomId: result.insertedId,
+          roomId,
           roomTitle: normalizedTitle,
           createTime: `${createTime}ms`,
           totalTime: `${totalTime}ms`
@@ -66,13 +65,12 @@ class RoomsController {
 
       return res.status(201).json({
         message: "Salle créée avec succès.",
-        roomId: result.insertedId,
+        roomId,
       });
     } catch (error) {
       next(error);
     }
   };
-  
 
   getUserRooms = async (req, res, next) => {
     try {
@@ -106,52 +104,6 @@ class RoomsController {
 
       return res.status(200).json({
         data: rooms,
-      });
-    } catch (error) {
-      return next(error);
-    }
-  };
-
-  getRoomContent = async (req, res, next) => {
-    try {
-      const { roomId } = req.params;
-
-      if (!roomId) {
-        throw new AppError(MISSING_REQUIRED_PARAMETER);
-      }
-      
-      const startTime = Date.now();
-      const content = await this.rooms.getContent(roomId);
-      const retrievalTime = Date.now() - startTime;
-
-      if (!content) {
-        // Log room content not found
-        if (req.logDbOperation) {
-          req.logDbOperation('select', 'rooms', retrievalTime, false, {
-            roomId,
-            reason: 'room_content_not_found'
-          });
-        }
-        throw new AppError(GETTING_ROOM_ERROR);
-      }
-
-      // Log successful room content retrieval
-      if (req.logDbOperation) {
-        req.logDbOperation('select', 'rooms', retrievalTime, true, {
-          roomId,
-          contentType: typeof content
-        });
-      }
-      
-      if (req.logAction) {
-        req.logAction('room_content_accessed', {
-          roomId,
-          retrievalTime: `${retrievalTime}ms`
-        });
-      }
-
-      return res.status(200).json({
-        data: content,
       });
     } catch (error) {
       return next(error);
@@ -220,54 +172,6 @@ class RoomsController {
       return res.status(200).json({
         message: "Salle mis à jour avec succès.",
       });
-    } catch (error) {
-      return next(error);
-    }
-  };
-
-  getRoomById = async (req, res, next) => {
-    try {
-      const { roomId } = req.params;
-
-      if (!roomId) {
-        throw new AppError(MISSING_REQUIRED_PARAMETER);
-      }
-
-      // Is this room mine
-      const owner = await this.rooms.getOwner(roomId);
-
-      if (owner != req.user.userId) {
-        throw new AppError(ROOM_NOT_FOUND);
-      }
-
-      const room = await this.rooms.getRoomById(roomId);
-
-      if (!room) {
-        throw new AppError(ROOM_NOT_FOUND);
-      }
-
-      return res.status(200).json({
-        data: room,
-      });
-    } catch (error) {
-      return next(error);
-    }
-  };
-  getRoomTitle = async (req, res, next) => {
-    try {
-      const { roomId } = req.params;
-
-      if (!roomId) {
-        throw new AppError(MISSING_REQUIRED_PARAMETER);
-      }
-
-      const room = await this.rooms.getRoomById(roomId);
-
-      if (room instanceof Error) {
-        throw new AppError(ROOM_NOT_FOUND);
-      }
-
-      return res.status(200).json({ title: room.title });
     } catch (error) {
       return next(error);
     }
