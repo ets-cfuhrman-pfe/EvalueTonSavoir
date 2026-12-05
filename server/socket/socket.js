@@ -53,15 +53,21 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
     let roomRequest = 0;
     let watchedOwner;
 
+    function notifyTeachers(room, event, payload) {
+      if (room.teachers.size) socket.to([...room.teachers]).emit(event, payload);
+    }
+
     function leaveRoom() {
       if (!attachedRoom) return;
       const room = attachedRoom;
       attachedRoom = undefined;
       room.teachers.delete(socket.id);
       const student = room.students.get(socket.id);
-      if (student && room.quiz) student.isConnected = false;
-      else if (student) room.students.delete(socket.id);
-      socket.to(room.channel).emit('user-disconnected', socket.id);
+      if (student) {
+        if (room.quiz) student.isConnected = false;
+        else room.students.delete(socket.id);
+        notifyTeachers(room, 'user-disconnected', socket.id);
+      }
       socket.leave(room.channel);
       releaseRoom(room);
       publishRoom(room);
@@ -237,10 +243,10 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
       if (room) {
         joinManagedRoom(room);
         room.students.set(socket.id, student);
-      } else socket.join(channel);
-
-      if (!existing) socket.to(channel).emit('user-joined', student);
-      if (!room) {
+        if (!existing) notifyTeachers(room, 'user-joined', student);
+      } else {
+        socket.join(channel);
+        socket.to(channel).emit('user-joined', student);
         socket.emit('join-success', roomName);
         return;
       }

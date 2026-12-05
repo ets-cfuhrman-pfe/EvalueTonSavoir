@@ -11,15 +11,18 @@ describe('live room teacher re-entry', () => {
   let student;
   let roomMembers;
   let ownedRooms;
+  let broadcast;
 
   beforeEach(async () => {
     roomMembers = new Map();
     ownedRooms = [{ _id: request.roomId }];
+    broadcast = jest.fn();
+    const to = target => ({ emit: (...args) => broadcast(target, ...args) });
     const sockets = new Map();
     const io = {
       on: jest.fn(),
       sockets: { adapter: { rooms: roomMembers }, sockets },
-      to: () => ({ emit: jest.fn() }),
+      to,
       in: (name) => ({
         disconnectSockets: () => {
           for (const id of [...(roomMembers.get(name) ?? [])]) sockets.get(id).disconnect();
@@ -59,7 +62,7 @@ describe('live room teacher re-entry', () => {
           if (!members?.size) roomMembers.delete(name);
           socket.rooms.delete(name);
         },
-        to: () => ({ emit: jest.fn() }),
+        to,
         receive: (event, ...args) => handlers.get(event)(...args),
         disconnect: () => {
           socket.receive('disconnecting');
@@ -88,6 +91,38 @@ describe('live room teacher re-entry', () => {
     await student.receive('join-room', { enteredRoomName: roomName, username: 'Student' });
     expect(student.emit).toHaveBeenCalledWith('join-success', roomName, { roomId: request.roomId, active: true });
     teacher.disconnect();
+  });
+
+  test('sends student roster changes only to teachers and still publishes participant counts', async () => {
+    const firstTeacher = connectSocket('first-teacher', 'owner');
+    const secondTeacher = connectSocket('second-teacher', 'owner');
+    await firstTeacher.receive('create-room', { ...request, resumeOnly: true });
+    await secondTeacher.receive('create-room', { ...request, resumeOnly: true });
+    broadcast.mockClear();
+
+    const newStudent = connectSocket('new-student');
+    await newStudent.receive('join-room', { enteredRoomName: roomName, username: 'New student' });
+    newStudent.disconnect();
+
+    const teacherIds = [firstTeacher.id, secondTeacher.id];
+    expect(broadcast.mock.calls).toEqual([
+      [teacherIds, 'user-joined', expect.objectContaining({ id: newStudent.id })],
+      ['teacher-rooms:owner', 'room-status', expect.objectContaining({ participantCount: 2 })],
+      [teacherIds, 'user-disconnected', newStudent.id],
+      ['teacher-rooms:owner', 'room-status', expect.objectContaining({ participantCount: 1 })],
+    ]);
+  });
+
+  test('publishes participant counts without sending roster events while teachers are away', async () => {
+    broadcast.mockClear();
+    const newStudent = connectSocket('new-student');
+    await newStudent.receive('join-room', { enteredRoomName: roomName, username: 'New student' });
+    newStudent.disconnect();
+
+    expect(broadcast.mock.calls).toEqual([
+      ['teacher-rooms:owner', 'room-status', expect.objectContaining({ participantCount: 2 })],
+      ['teacher-rooms:owner', 'room-status', expect.objectContaining({ participantCount: 1 })],
+    ]);
   });
 
   test('restores the current question and answers submitted while the teacher was away', async () => {
