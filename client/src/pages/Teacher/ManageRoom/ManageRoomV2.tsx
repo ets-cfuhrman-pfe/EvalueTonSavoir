@@ -80,8 +80,8 @@ const ManageRoomV2: React.FC = () => {
     const [launchError, setLaunchError] = useState('');
     const [replacementTarget, setReplacementTarget] = useState<{ room: RoomType; launchId: string; quizTitle?: string }>();
     const idleRoom = rooms.find(room => !roomStatuses[room._id]?.quizId);
-    const selectedRoomBusy = Boolean(roomStatuses[selectedRoomId]?.quizId);
-    const launchRoomId = (selectedRoomBusy && idleRoom ? idleRoom._id : selectedRoomId);
+    const launchRoomId = selectedRoomId || idleRoom?._id || '';
+    const selectedRoomBusy = Boolean(roomStatuses[launchRoomId]?.quizId);
 
     const [showQuestions, setShowQuestions] = useState(true);
     const [showResults, setShowResults] = useState(false);
@@ -175,8 +175,6 @@ const ManageRoomV2: React.FC = () => {
 
                     if (latestRoomId && userRooms.some((room) => room._id === latestRoomId)) {
                         setSelectedRoomId(latestRoomId);
-                    } else if (userRooms.length > 0) {
-                        setSelectedRoomId(userRooms[userRooms.length - 1]._id);
                     }
 
                     // Don't auto-launch here, let the separate useEffect handle it
@@ -463,8 +461,8 @@ const ManageRoomV2: React.FC = () => {
         if (!replacementTarget) return;
         const { room, launchId: expectedLaunchId } = replacementTarget;
         setReplacementTarget(undefined);
-        if (idleRoom || roomStatuses[room._id]?.launchId !== expectedLaunchId) {
-            setLaunchError('L’état des salles a changé. Vérifiez les salles disponibles avant de relancer le quiz.');
+        if (roomStatuses[room._id]?.launchId !== expectedLaunchId) {
+            setLaunchError('L’état de cette salle a changé. Vérifiez le quiz en cours avant de le remplacer.');
             return;
         }
         try {
@@ -564,7 +562,7 @@ const ManageRoomV2: React.FC = () => {
                                                     </option>
                                                 ) : (
                                                     rooms.map((room) => (
-                                                        <option key={room._id} value={room._id} disabled={Boolean(idleRoom && roomStatuses[room._id]?.quizId)}>
+                                                        <option key={room._id} value={room._id}>
                                                             {room.title}{roomStatuses[room._id]?.quizId ? ' (quiz en cours)' : ''}
                                                         </option>
                                                     ))
@@ -572,7 +570,7 @@ const ManageRoomV2: React.FC = () => {
                                             </select>
                                             {(launchError || selectedRoomBusy) && (
                                                 <p className="text-muted mt-2 mb-0" role="status">
-                                                    {launchError || (idleRoom ? 'Une salle libre a été sélectionnée.' : 'Toutes les salles ont un quiz en cours.')}
+                                                    {launchError || 'Un quiz est en cours dans cette salle.'}
                                                 </p>
                                             )}
                                         </div>
@@ -647,7 +645,7 @@ const ManageRoomV2: React.FC = () => {
                                         Lancer le quiz
                                     </button>
                                 </div>
-                                {!launchRoomId && !selectedRoomBusy && !launchError && (
+                                {!launchRoomId && !launchError && (
                                     <div className="alert alert-warning mt-3 mb-0">
                                         <small>
                                             Veuillez sélectionner une salle pour continuer.

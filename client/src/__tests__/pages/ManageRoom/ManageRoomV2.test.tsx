@@ -316,6 +316,34 @@ describe('ManageRoomV2 Component', () => {
   });
 
   describe('WebSocket Integration', () => {
+    test('should confirm replacement of an explicitly selected active room while another room is idle', async () => {
+      mockApiService.getToken.mockReturnValueOnce('teacher-token');
+      mockWebSocketService.watchRooms.mockImplementationOnce((_url, _token, onSnapshot) => {
+        onSnapshot([{ roomId: 'room2', quizId: 'old-quiz', quizTitle: 'Existing quiz', launchId: 'old-launch', participantCount: 1 }]);
+        return jest.fn();
+      });
+      renderComponent();
+
+      const roomSelect = await screen.findByRole('combobox');
+      expect(screen.getByRole('option', { name: 'Room 2 (quiz en cours)' })).toBeEnabled();
+      fireEvent.change(roomSelect, { target: { value: 'room2' } });
+      expect(roomSelect).toHaveValue('room2');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Lancer le quiz' })[0]);
+
+      const dialog = await screen.findByRole('dialog', { name: 'Remplacer le quiz en cours ?' });
+      expect(within(dialog).getByText(/Existing quiz.*Room 2/)).toBeInTheDocument();
+      expect(mockWebSocketService.connect).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
+
+      const connect = mockSocket.on.mock.calls.find(([event]) => event === 'connect')?.[1];
+      expect(connect).toBeDefined();
+      act(() => connect());
+      expect(mockWebSocketService.createRoom).toHaveBeenCalledWith({
+        roomId: 'room2', quizId: 'quiz1', resumeOnly: false,
+        replacement: expect.objectContaining({ expectedLaunchId: 'old-launch' }),
+      });
+    });
+
     test('should create WebSocket room on launch', async () => {
       renderComponent();
 
@@ -491,19 +519,17 @@ describe('ManageRoomV2 Component', () => {
       });
     });
 
-    test('should prevent launching when no room is selected', async () => {
+    test('should fall back to the first idle room when no room is selected', async () => {
+      localStorageMock.getItem.mockReturnValue(null);
       renderComponent();
 
-      await waitFor(() => {
-        const roomSelect = screen.getByRole('combobox');
-        fireEvent.change(roomSelect, { target: { value: '' } });
-      });
-
-      // Wait for the button to be disabled when no room is selected
-      await waitFor(() => {
-        const launchButton = screen.getAllByText('Lancer le quiz')[0];
-        expect(launchButton).toBeDisabled();
-      });
+      const roomSelect = await screen.findByRole('combobox');
+      expect(roomSelect).toHaveValue('room1');
+      fireEvent.change(roomSelect, { target: { value: 'room2' } });
+      expect(roomSelect).toHaveValue('room2');
+      fireEvent.change(roomSelect, { target: { value: '' } });
+      expect(roomSelect).toHaveValue('room1');
+      expect(screen.getAllByRole('button', { name: 'Lancer le quiz' })[0]).toBeEnabled();
     });
 
     test('should handle invalid room selection', async () => {
