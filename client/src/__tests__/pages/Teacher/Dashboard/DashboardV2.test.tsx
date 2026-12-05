@@ -274,10 +274,9 @@ describe('DashboardV2 Component', () => {
     test('should open room creation dialog when selecting "Nouvelle salle"', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -293,10 +292,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -322,10 +320,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -348,10 +345,9 @@ describe('DashboardV2 Component', () => {
     test('should select room and update localStorage', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Find and click the room select to open dropdown
@@ -764,10 +760,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -840,10 +835,9 @@ describe('DashboardV2 Component', () => {
     test('should close room creation dialog on cancel', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -1223,10 +1217,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // Expand rooms section and create new room
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       const newRoomButton = screen.getByText('Nouvelle salle');
