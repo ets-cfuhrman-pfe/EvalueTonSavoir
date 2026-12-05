@@ -306,7 +306,6 @@ export async function selectTestRoomOnLaunchPage(page: Page): Promise<{ roomName
     const options = roomSelect.locator('option');
     const optionCount = await options.count();
     let selectedValue = '';
-    let selectedText = '';
     for (let i = 0; i < optionCount; i++) {
         const text = ((await options.nth(i).textContent()) || '').trim();
         const value = await options.nth(i).getAttribute('value');
@@ -314,7 +313,6 @@ export async function selectTestRoomOnLaunchPage(page: Page): Promise<{ roomName
             // Prefer an idle TEST room when duplicates exist.
             if (!/quiz en cours/i.test(text) || !selectedValue) {
                 selectedValue = value;
-                selectedText = text;
                 if (!/quiz en cours/i.test(text)) break;
             }
         }

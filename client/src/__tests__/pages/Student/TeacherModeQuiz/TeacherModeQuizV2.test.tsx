@@ -116,7 +116,29 @@ describe('TeacherModeQuizV2', () => {
 
         expect(mockSubmitAnswer).toHaveBeenCalledWith(['Option A'], 1);
 
-        // Question form replaced by waiting page
+        // Waiting page appears only after the parent acknowledges the answer
+        expect(screen.queryByTestId('waiting-for-next-question')).not.toBeInTheDocument();
+        expect(screen.getByText('Répondre')).toBeInTheDocument();
+
+        act(() => {
+            rerender(
+                <MemoryRouter>
+                    <TeacherModeQuizV2
+                        questionInfos={{ question: mockQuestion }}
+                        answers={[{
+                            answer: ['Option A'],
+                            roomName: 'TEST_ROOM',
+                            username: 'testuser',
+                            idQuestion: 1
+                        } as AnswerSubmissionToBackendType]}
+                        submitAnswer={mockSubmitAnswer}
+                        disconnectWebSocket={mockDisconnectWebSocket}
+                        quizTitle="Sample Quiz"
+                        totalQuestions={2} />
+                </MemoryRouter>
+            );
+        });
+
         expect(screen.getByTestId('waiting-for-next-question')).toBeInTheDocument();
         expect(screen.queryByText('Option A')).not.toBeInTheDocument();
         expect(screen.queryByText('Option B')).not.toBeInTheDocument();
@@ -429,7 +451,26 @@ describe('TeacherModeQuizV2', () => {
         expect(mockSubmitAnswer).toHaveBeenCalledWith(['Option A'], 1);
         expect(mockSubmitAnswer).toHaveBeenCalledTimes(1);
 
-        // Waiting page shown, question form gone
+        // After server acknowledgement, waiting page replaces the form
+        act(() => {
+            rerender(
+                <MemoryRouter>
+                    <TeacherModeQuizV2
+                        questionInfos={{ question: mockQuestion }}
+                        answers={[{
+                            answer: ['Option A'],
+                            roomName: 'TEST_ROOM',
+                            username: 'testuser',
+                            idQuestion: 1
+                        } as AnswerSubmissionToBackendType, {} as AnswerSubmissionToBackendType]}
+                        submitAnswer={mockSubmitAnswer}
+                        disconnectWebSocket={mockDisconnectWebSocket}
+                        quizTitle="Sample Quiz"
+                        totalQuestions={2} />
+                </MemoryRouter>
+            );
+        });
+
         expect(screen.getByTestId('waiting-for-next-question')).toBeInTheDocument();
         expect(screen.queryByText('Option A')).not.toBeInTheDocument();
         expect(screen.queryByText('Répondre')).not.toBeInTheDocument();

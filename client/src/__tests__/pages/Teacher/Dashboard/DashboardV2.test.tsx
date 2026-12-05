@@ -251,9 +251,9 @@ describe('DashboardV2 Component', () => {
     test('should display room selector with fetched rooms', async () => {
       renderComponent();
 
-      // Check that the active room is displayed in the header
+      // Active room appears in the header selector and the expanded sidebar list
       await waitFor(() => {
-        expect(screen.getByText('Salle 2')).toBeInTheDocument(); // Last room should be selected
+        expect(screen.getAllByText('Salle 2').length).toBeGreaterThan(0); // Last room should be selected
       });
     });
 
