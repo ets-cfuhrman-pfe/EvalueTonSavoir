@@ -353,8 +353,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
     // attach a quiz to a room whose database record is about to disappear.
     claimForDeletion: roomId => {
       const room = liveRooms.get(roomId);
-      if (room?.quizId || room?.quiz) return false;
-      if (room) {
+      if (room?.deleting || room?.quizId || room?.quiz) return false;
         room.deleting = true;
         return true;
       }
