@@ -4,6 +4,10 @@ const jwt = require('jsonwebtoken');
 const MAX_USERS_PER_ROOM = 60;
 const MAX_TOTAL_CONNECTIONS = 2000;
 
+/** Room titles are stored uppercase; always normalize join/create names the same way. */
+const normalizeRoomTitle = (title) =>
+  typeof title === 'string' ? title.trim().toUpperCase() : '';
+
 const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, process.env.JWT_SECRET) } = {}) => {
   let totalConnections = 0;
   const liveRooms = new Map();
@@ -28,7 +32,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
       room = { roomId, ownerId: roomRecord.userId, channel: `quiz-room:${roomId}`, teachers: new Set(), students: new Map() };
       liveRooms.set(roomId, room);
     }
-    room.title = roomRecord.title.toUpperCase();
+    room.title = normalizeRoomTitle(roomRecord.title);
     return room;
   }
 
@@ -108,7 +112,8 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
 
     socket.on('create-room', async request => {
       if (!rooms && typeof request === 'string' && request) {
-        const roomName = request.toUpperCase();
+        const roomName = normalizeRoomTitle(request);
+        if (!roomName) return;
         if (io.sockets.adapter.rooms.has(roomName)) {
           socket.emit('create-failure', `La salle ${roomName} existe déjà.`);
         } else {
@@ -186,7 +191,8 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
 
     socket.on('join-room', async (request = {}) => {
       const { enteredRoomName, username, roomId } = request ?? {};
-      const roomName = typeof enteredRoomName === 'string' ? enteredRoomName.trim().toUpperCase() : '';
+      // Teachers/students may paste lowercase join links; always match stored uppercase titles.
+      const roomName = normalizeRoomTitle(enteredRoomName);
       const requestId = ++roomRequest;
       let room;
 
@@ -340,8 +346,9 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
     isQuizRunning: roomId => Boolean(liveRooms.get(roomId)?.quizId),
     renameRoom: (roomId, title) => {
       const room = liveRooms.get(roomId);
-      if (!room || room.deleting || typeof title !== 'string' || !title) return;
-      room.title = title.toUpperCase().trim();
+      const normalizedTitle = normalizeRoomTitle(title);
+      if (!room || room.deleting || !normalizedTitle) return;
+      room.title = normalizedTitle;
       for (const student of room.students.values()) student.room = room.title;
       publishRoom(room);
     },

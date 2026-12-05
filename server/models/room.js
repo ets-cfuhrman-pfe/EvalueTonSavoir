@@ -129,7 +129,9 @@ class Rooms
 
   async findByTitle(title) {
     await this.db.connect();
+    // Join links may arrive lowercase; titles are always stored uppercase.
     const normalizedTitle = typeof title === "string" ? title.toUpperCase().trim() : title;
+    if (!normalizedTitle) return [];
     return this.db.getConnection().collection('rooms').find({ title: normalizedTitle }).limit(2).toArray();
   }
 

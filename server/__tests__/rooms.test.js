@@ -256,6 +256,27 @@ describe("Rooms", () => {
     });
   });
 
+  describe("findByTitle", () => {
+    it("uppercases lowercase join-link titles before querying", async () => {
+      collection.find = jest.fn().mockReturnValue({
+        limit: jest.fn().mockReturnValue({
+          toArray: jest.fn().mockResolvedValue([{ title: "DEMO ROOM" }]),
+        }),
+      });
+
+      const result = await rooms.findByTitle("demo room");
+
+      expect(collection.find).toHaveBeenCalledWith({ title: "DEMO ROOM" });
+      expect(result).toEqual([{ title: "DEMO ROOM" }]);
+    });
+
+    it("returns an empty list for blank titles", async () => {
+      const result = await rooms.findByTitle("   ");
+      expect(result).toEqual([]);
+      expect(collection.find).not.toHaveBeenCalled();
+    });
+  });
+
   describe("roomExists", () => {
     it("should return true if room exists", async () => {
       const title = "TEST ROOM";

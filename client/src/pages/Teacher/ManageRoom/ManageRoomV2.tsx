@@ -88,7 +88,9 @@ const ManageRoomV2: React.FC = () => {
     const [showCorrectAnswers, setShowCorrectAnswers] = useState(false);
     const [showStatistics, setShowStatistics] = useState(false);
 
-    const roomParams = new URLSearchParams({ roomName: previewRoomName || formattedRoomName });
+    const joinRoomName = (previewRoomName || formattedRoomName).trim().toUpperCase();
+    const roomParams = new URLSearchParams();
+    if (joinRoomName) roomParams.set('roomName', joinRoomName);
     if (selectedRoomId) roomParams.set('roomId', selectedRoomId);
     const roomUrl = `${window.location.origin}/student/join-room?${roomParams}`;
 

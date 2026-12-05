@@ -132,7 +132,11 @@ class WebSocketService {
 
     joinRoom(enteredRoomName: string, username: string, roomId?: string) {
         if (this.socket) {
-            this.socket.emit('join-room', { enteredRoomName, username, roomId });
+            this.socket.emit('join-room', {
+                enteredRoomName: typeof enteredRoomName === 'string' ? enteredRoomName.trim().toUpperCase() : '',
+                username,
+                roomId,
+            });
         }
     }
 

@@ -48,9 +48,10 @@ const JoinRoomV2: React.FC = () => {
     const joinedRoom = React.useRef<{ name: string; id?: string }>();
 
     useEffect(() => {
-        const roomFromUrl = searchParams.get('roomName');
+        // Room titles are stored uppercase; normalize QR/join-link query params the same way.
+        const roomFromUrl = (searchParams.get('roomName') || '').trim().toUpperCase();
         if (roomLinkId) {
-            setRoomName(roomFromUrl || '');
+            setRoomName(roomFromUrl);
             setIsQRCodeJoin(true);
             setIsRoomNameValid(true);
         } else if (roomFromUrl) {

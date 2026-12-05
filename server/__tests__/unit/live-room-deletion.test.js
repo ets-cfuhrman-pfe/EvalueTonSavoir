@@ -219,6 +219,64 @@ describe('live room deletion coordination', () => {
     expect(teacher.emit).toHaveBeenCalledWith('create-success', roomName);
   });
 
+  test('join-room uppercases manually typed lowercase room names', async () => {
+    const findByTitle = jest.fn(async (title) => {
+      expect(title).toBe('DELETEME');
+      return [{ _id: roomId, title: roomName, userId: 'owner' }];
+    });
+    // Rebuild socket layer with a findByTitle spy.
+    roomMembers = new Map();
+    const sockets = new Map();
+    const io = {
+      on: jest.fn(),
+      sockets: { adapter: { rooms: roomMembers }, sockets },
+      to: () => ({ emit: jest.fn() }),
+      in: (name) => ({
+        disconnectSockets: () => {
+          for (const id of [...(roomMembers.get(name) ?? [])]) sockets.get(id).disconnect();
+        },
+      }),
+    };
+    liveRooms = setupWebsocket(io, {
+      rooms: {
+        getContent,
+        getUserRooms: async () => [{ _id: roomId }],
+        findByTitle,
+      },
+      verifyToken: token => ({ userId: token }),
+    });
+    const [, connect] = io.on.mock.calls.find(([event]) => event === 'connection');
+    const handlers = new Map();
+    const student = {
+      id: 'lower-student',
+      connected: true,
+      handshake: { auth: {} },
+      rooms: new Set(),
+      on: (event, handler) => handlers.set(event, handler),
+      emit: jest.fn(),
+      join: (name) => {
+        if (!roomMembers.has(name)) roomMembers.set(name, new Set());
+        roomMembers.get(name).add('lower-student');
+        student.rooms.add(name);
+      },
+      leave: jest.fn(),
+      to: () => ({ emit: jest.fn() }),
+      receive: (event, ...args) => handlers.get(event)(...args),
+      disconnect: jest.fn(),
+    };
+    sockets.set('lower-student', student);
+    connect(student);
+
+    await student.receive('join-room', { enteredRoomName: 'deleteme', username: 'Student' });
+
+    expect(findByTitle).toHaveBeenCalledWith('DELETEME');
+    expect(student.emit).toHaveBeenCalledWith(
+      'join-success',
+      'DELETEME',
+      expect.objectContaining({ roomId, active: false })
+    );
+  });
+
   test('rename updates the live room title used by waiting students', async () => {
     const student = connectSocket('student');
     await student.receive('join-room', { enteredRoomName: roomName, username: 'Student' });

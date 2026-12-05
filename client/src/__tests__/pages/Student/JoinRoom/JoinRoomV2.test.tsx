@@ -14,10 +14,11 @@ jest.mock('src/services/ApiService');
 jest.mock('src/services/ValidationService');
 
 const mockNavigate = jest.fn();
+let mockSearchParams = new URLSearchParams();
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
   useNavigate: () => mockNavigate,
-  useSearchParams: () => [new URLSearchParams()],
+  useSearchParams: () => [mockSearchParams],
   useBeforeUnload: jest.fn(),
 }));
 
@@ -50,6 +51,7 @@ describe('JoinRoomV2 Component', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSearchParams = new URLSearchParams();
     (webSocketService.connect as jest.Mock).mockReturnValue(mockSocket);
     (ApiService.getUsername as jest.Mock).mockReturnValue('TestUser');
     (ValidationService.validateField as jest.Mock).mockReturnValue({ isValid: true, errors: [] });
@@ -87,6 +89,47 @@ describe('JoinRoomV2 Component', () => {
       expect(webSocketService.disconnect).toHaveBeenCalled();
       expect(mockNavigate).toHaveBeenCalledWith('/student/join-room', { replace: true });
     });
+  });
+
+  test('uppercases lowercase roomName from QR/join links before joining', async () => {
+    mockSearchParams = new URLSearchParams('roomName=demo-room&roomId=abc123');
+
+    render(
+      <MemoryRouter>
+        <JoinRoomV2 />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Rejoindre la salle DEMO-ROOM')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rejoindre avec QR Code' }));
+
+    expect(webSocketService.joinRoom).toHaveBeenCalledWith('DEMO-ROOM', 'TestUser', 'abc123');
+    expect(ValidationService.validateField).not.toHaveBeenCalledWith(
+      'room.name',
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  test('uppercases lowercase roomName-only join links', async () => {
+    mockSearchParams = new URLSearchParams('roomName=demo room');
+
+    render(
+      <MemoryRouter>
+        <JoinRoomV2 />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Rejoindre la salle DEMO ROOM')).toBeInTheDocument();
+    });
+    expect(ValidationService.validateField).toHaveBeenCalledWith('room.name', 'DEMO ROOM', { required: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rejoindre avec QR Code' }));
+    expect(webSocketService.joinRoom).toHaveBeenCalledWith('DEMO ROOM', 'TestUser', undefined);
   });
 
   test('should join room and show waiting screen', async () => {

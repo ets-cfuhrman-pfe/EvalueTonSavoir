@@ -88,12 +88,16 @@ describe('WebSocketService', () => {
         expect(onEnded).toHaveBeenCalledWith(true);
     });
 
-    test('joinRoom should emit join-room event with correct parameters', () => {
+    test('joinRoom should emit join-room event with uppercase room names', () => {
         const enteredRoomName = 'testRoom';
         const username = 'testUser';
 
         mockSocket = WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
         WebsocketService.joinRoom(enteredRoomName, username);
-        expect(mockSocket.emit).toHaveBeenCalledWith('join-room', { enteredRoomName, username });
+        expect(mockSocket.emit).toHaveBeenCalledWith('join-room', {
+            enteredRoomName: 'TESTROOM',
+            username,
+            roomId: undefined,
+        });
     });
 });
