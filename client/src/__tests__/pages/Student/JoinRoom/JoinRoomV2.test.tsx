@@ -6,6 +6,7 @@ import JoinRoomV2 from 'src/pages/Student/JoinRoom/JoinRoomV2';
 import webSocketService from 'src/services/WebsocketService';
 import ApiService from 'src/services/ApiService';
 import ValidationService from 'src/services/ValidationService';
+import { parse } from 'gift-pegjs';
 
 // Mock dependencies
 jest.mock('src/services/WebsocketService');
@@ -21,7 +22,6 @@ jest.mock('react-router-dom', () => ({
 }));
 
 jest.mock('src/components/StudentModeQuiz/StudentModeQuizV2', () => () => <div data-testid="student-mode-quiz">Student Mode Quiz</div>);
-jest.mock('src/components/TeacherModeQuiz/TeacherModeQuizV2', () => () => <div data-testid="teacher-mode-quiz">Teacher Mode Quiz</div>);
 jest.mock('src/components/DisconnectButton/DisconnectButton', () => ({ onReturn }: any) => (
   <button onClick={onReturn} data-testid="disconnect-button">Disconnect</button>
 ));
@@ -153,6 +153,46 @@ describe('JoinRoomV2 Component', () => {
       expect(webSocketService.disconnect).toHaveBeenCalled();
       expect(mockNavigate).toHaveBeenCalledWith('/student/join-room', { replace: true });
       expect(screen.getByTestId('login-container')).toBeInTheDocument();
+    });
+  });
+
+  describe('when a late join replays the teacher-mode launch', () => {
+    beforeEach(() => {
+      render(<MemoryRouter><JoinRoomV2 /></MemoryRouter>);
+      fireEvent.change(screen.getByTestId('input-Nom de la salle'), { target: { value: 'ROOM1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Rejoindre' }));
+
+      const receive = (event: string, payload: unknown) => {
+        const handler = mockSocket.on.mock.calls.find(([name]) => name === event)?.[1];
+        act(() => handler(payload));
+      };
+      const quiz = () => ({
+        quizTitle: 'Live quiz',
+        questions: ['Two plus two is four. {TRUE}', 'Three is even. {FALSE}'].map((gift, index) => ({
+          question: { ...parse(gift)[0], id: String(index + 1) },
+        })),
+      });
+      const launch = () => {
+        const payload = quiz();
+        receive('launch-teacher-mode', payload);
+        receive('next-question', payload.questions[0]);
+      };
+
+      receive('join-success', 'ROOM1');
+      launch();
+      fireEvent.click(screen.getByRole('button', { name: 'Vrai' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Répondre' }));
+      expect(webSocketService.submitAnswer).toHaveBeenCalledWith({
+        roomName: 'ROOM1', username: 'TestUser', idQuestion: 1, answer: [true],
+      });
+      expect(screen.getByTestId('waiting-for-next-question')).toBeVisible();
+
+      // Socket.IO deserializes each launch into fresh question objects.
+      launch();
+    });
+
+    test.failing('keeps the answer submitted after the replay (A4)', () => {
+      expect(screen.getByTestId('waiting-for-next-question')).toBeVisible();
     });
   });
 });
