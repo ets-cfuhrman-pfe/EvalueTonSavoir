@@ -124,16 +124,19 @@ class RoomsController {
         throw new AppError(ROOM_NOT_FOUND);
       }
 
-      if (this.liveRooms?.isQuizRunning(roomId)) {
+      // Lock the in-memory room before the async DB delete so a concurrent
+      // create-room/launch cannot orphan an active quiz without a DB record.
+      if (this.liveRooms && !this.liveRooms.claimForDeletion(roomId)) {
         return res.status(409).json({ message: 'Terminez le quiz avant de supprimer cette salle.' });
       }
 
       const result = await this.rooms.delete(roomId);
 
       if (!result) {
+        this.liveRooms?.releaseDeletionClaim(roomId);
         throw new AppError(DELETE_ROOM_ERROR);
       }
-      this.liveRooms?.closeWaitingRoom(roomId);
+      this.liveRooms?.finalizeDeletion(roomId);
 
       return res.status(200).json({
         message: "Salle supprimé avec succès.",

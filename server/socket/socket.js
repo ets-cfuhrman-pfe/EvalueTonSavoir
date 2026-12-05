@@ -22,6 +22,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
 
   function getLiveRoom(roomRecord, roomId) {
     let room = liveRooms.get(roomId);
+    if (room?.deleting) return null;
     if (!room) {
       room = { roomId, ownerId: roomRecord.userId, channel: `quiz-room:${roomId}`, teachers: new Set(), students: new Map() };
       liveRooms.set(roomId, room);
@@ -31,7 +32,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
   }
 
   function releaseRoom(room) {
-    if (room.quiz || room.teachers.size) return;
+    if (room.deleting || room.quiz || room.teachers.size) return;
     room.quizId = undefined;
     if (liveRooms.get(room.roomId) === room && !describeRoom(room).participantCount) liveRooms.delete(room.roomId);
   }
@@ -128,6 +129,10 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
         }
 
         const room = getLiveRoom(record, record._id.toString());
+        if (!room) {
+          socket.emit('create-failure', 'Vous ne pouvez pas ouvrir cette salle.');
+          return;
+        }
         if (replacement && resumeOnly === false) {
           const { expectedLaunchId, launchId, mode, questions, quizTitle } = replacement;
           if (typeof expectedLaunchId !== 'string' || !expectedLaunchId || typeof launchId !== 'string' || !launchId ||
@@ -138,7 +143,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
           }
           const ownedRooms = await rooms.getUserRooms(owner.userId);
           if (!socket.connected || requestId !== roomRequest) return;
-          if (liveRooms.get(room.roomId) !== room || room.quiz?.launchId !== expectedLaunchId ||
+          if (liveRooms.get(room.roomId) !== room || room.deleting || room.quiz?.launchId !== expectedLaunchId ||
               ownedRooms.some(candidate => !liveRooms.get(candidate._id.toString())?.quizId)) {
             socket.emit('create-failure', 'L’état des salles a changé. Vérifiez les salles disponibles avant de relancer le quiz.', 'room-busy');
             return;
@@ -153,6 +158,10 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
           if (mode === 'teacher') socket.to(room.channel).emit('next-question', questions[0]);
           publishRoom(room);
           sendRoomState(room);
+          return;
+        }
+        if (room.deleting) {
+          socket.emit('create-failure', 'Vous ne pouvez pas ouvrir cette salle.');
           return;
         }
         if (resumeOnly && (!room.quiz || room.quizId !== quizId)) {
@@ -203,6 +212,10 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
           return;
         }
         room = getLiveRoom(record, record._id.toString());
+        if (!room) {
+          socket.emit('join-failure', "Le nom de la salle n'existe pas");
+          return;
+        }
       } else if (!io.sockets.adapter.rooms.has(roomName)) {
         socket.emit('join-failure', "Le nom de la salle n'existe pas");
         return;
@@ -251,7 +264,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
       socket.on(event, ({ roomName, questions, quizTitle, launchId }) => {
         const room = attachedRoom;
         if (rooms) {
-          if (!room?.teachers.has(socket.id) || !Array.isArray(questions) || !questions.length ||
+          if (!room?.teachers.has(socket.id) || room.deleting || !Array.isArray(questions) || !questions.length ||
               questions.some(item => !item?.question?.id)) return;
           if (room.quiz) {
             sendRoomState(room);
@@ -323,9 +336,45 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
 
   return {
     isQuizRunning: roomId => Boolean(liveRooms.get(roomId)?.quizId),
+    // Claim the live-room slot before async DB deletion so a concurrent launch cannot
+    // attach a quiz to a room whose database record is about to disappear.
+    claimForDeletion: roomId => {
+      const room = liveRooms.get(roomId);
+      if (room?.quizId || room?.quiz) return false;
+      if (room) {
+        room.deleting = true;
+        return true;
+      }
+      liveRooms.set(roomId, {
+        roomId,
+        deleting: true,
+        teachers: new Set(),
+        students: new Map(),
+        channel: `quiz-room:${roomId}`,
+      });
+      return true;
+    },
+    releaseDeletionClaim: roomId => {
+      const room = liveRooms.get(roomId);
+      if (!room?.deleting) return;
+      const hasMembers = room.teachers.size || room.students.size || room.ownerId;
+      if (!hasMembers) {
+        liveRooms.delete(roomId);
+        return;
+      }
+      room.deleting = false;
+    },
+    finalizeDeletion: roomId => {
+      const room = liveRooms.get(roomId);
+      if (!room) return;
+      liveRooms.delete(roomId);
+      io.to(room.channel).emit('room-deleted');
+      io.in(room.channel).disconnectSockets(true);
+    },
+    // Kept for callers that only need to tear down an idle waiting room.
     closeWaitingRoom: roomId => {
       const room = liveRooms.get(roomId);
-      if (!room || room.quiz) return;
+      if (!room || room.quiz || room.quizId) return;
       liveRooms.delete(roomId);
       io.to(room.channel).emit('room-deleted');
       io.in(room.channel).disconnectSockets(true);
