@@ -354,6 +354,7 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
     claimForDeletion: roomId => {
       const room = liveRooms.get(roomId);
       if (room?.deleting || room?.quizId || room?.quiz) return false;
+      if (room) {
         room.deleting = true;
         return true;
       }

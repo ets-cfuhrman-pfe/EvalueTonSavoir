@@ -88,6 +88,7 @@ describe('live room deletion coordination', () => {
     expect(student.emit).toHaveBeenCalledWith('join-success', roomName, expect.objectContaining({ active: false }));
 
     expect(liveRooms.claimForDeletion(roomId)).toBe(true);
+    expect(liveRooms.claimForDeletion(roomId)).toBe(false);
 
     await teacher.receive('create-room', { roomId, quizId, resumeOnly: false });
     expect(teacher.emit).toHaveBeenCalledWith('create-failure', expect.any(String));

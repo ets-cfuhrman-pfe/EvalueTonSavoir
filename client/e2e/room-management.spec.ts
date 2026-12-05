@@ -288,7 +288,7 @@ test.describe('Room management', () => {
             'docker',
             [
                 'exec',
-                'mongo',
+                process.env.PLAYWRIGHT_MONGO_CONTAINER || 'mongo',
                 'mongosh',
                 'evaluetonsavoir',
                 '--quiet',
@@ -372,8 +372,9 @@ test.describe('Room management', () => {
     }) => {
         test.setTimeout(TIMEOUTS.QUIZ_LAUNCH_WORKFLOW);
 
-        const [room, firstQuiz, secondQuiz] = await Promise.all([
+        const [room, idleRoom, firstQuiz, secondQuiz] = await Promise.all([
             roomApi.provisionRoom('SWAP'),
+            roomApi.provisionRoom('IDLE'),
             roomApi.provisionQuiz('FIRST'),
             roomApi.provisionQuiz('SECOND'),
         ]);
@@ -391,7 +392,8 @@ test.describe('Room management', () => {
             const roomSelect = page.getByLabel('Choisir une salle existante:');
             await roomSelect.selectOption(room.roomId);
             await expect(roomSelect.locator(`option[value="${room.roomId}"]`)).toContainText(/quiz en cours/i);
-            await expect(page.getByText('Toutes les salles ont un quiz en cours.')).toBeVisible();
+            await expect(roomSelect.locator(`option[value="${idleRoom.roomId}"]`)).toHaveText(idleRoom.room);
+            await expect(roomSelect).toHaveValue(room.roomId);
             await page.getByRole('button', { name: 'Lancer le quiz', exact: true }).first().click();
             await page.getByRole('button', { name: 'Confirmer', exact: true }).click();
             await expect(questionCounter(page)).toBeVisible({ timeout: TIMEOUTS.ELEMENT_VISIBLE });
