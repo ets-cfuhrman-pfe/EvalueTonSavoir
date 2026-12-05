@@ -44,6 +44,9 @@ describe("Rooms", () => {
 
       const result = await rooms.create("test", "userId");
       expect(result).toBe("abc123");
+      expect(collection.insertOne).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "TEST", userId: "userId" })
+      );
     });
 
     it("should throw error when userId is missing", async () => {
@@ -56,12 +59,19 @@ describe("Rooms", () => {
       collection.findOne.mockResolvedValue({
         _id: "660c72b2f9b1d8b3a4c8e4d3b",
         userId: "12345",
-        title: "existing room",
+        title: "EXISTING ROOM",
       });
 
       await expect(rooms.create("existing room", "12345")).rejects.toThrowError(
         new Error("Room already exists", 409)
       );
+    });
+
+    it("should map duplicate-key races to Room already exists", async () => {
+      collection.findOne.mockResolvedValue(null);
+      collection.insertOne.mockRejectedValue(Object.assign(new Error("E11000"), { code: 11000 }));
+
+      await expect(rooms.create("race room", "12345")).rejects.toThrow("Room already exists");
     });
   });
   describe("getUserRooms", () => {
@@ -151,7 +161,8 @@ describe("Rooms", () => {
       const newTitle = "new room name";
       const userId = "12345";
 
-      collection.updateOne.mockResolvedValue({ modifiedCount: 1 });
+      collection.findOne.mockResolvedValue(null);
+      collection.updateOne.mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
 
       const result = await rooms.rename(roomId, userId, newTitle);
 
@@ -159,7 +170,7 @@ describe("Rooms", () => {
       expect(db.collection).toHaveBeenCalledWith("rooms");
       expect(collection.updateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(roomId), userId: userId },
-        { $set: { title: newTitle } }
+        { $set: { title: "NEW ROOM NAME" } }
       );
       expect(result).toBe(true);
     });
@@ -169,7 +180,8 @@ describe("Rooms", () => {
       const newTitle = "new room name";
       const userId = "12345";
 
-      collection.updateOne.mockResolvedValue({ modifiedCount: 0 });
+      collection.findOne.mockResolvedValue(null);
+      collection.updateOne.mockResolvedValue({ matchedCount: 0, modifiedCount: 0 });
 
       const result = await rooms.rename(roomId, userId, newTitle);
 
@@ -177,7 +189,7 @@ describe("Rooms", () => {
       expect(db.collection).toHaveBeenCalledWith("rooms");
       expect(collection.updateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(roomId), userId: userId },
-        { $set: { title: newTitle } }
+        { $set: { title: "NEW ROOM NAME" } }
       );
       expect(result).toBe(false);
     });
@@ -187,19 +199,60 @@ describe("Rooms", () => {
       const newTitle = "existing room";
       const userId = "12345";
 
-      collection.findOne.mockResolvedValue({ title: newTitle });
-      collection.updateOne.mockResolvedValue({ modifiedCount: 0 });
+      collection.findOne.mockResolvedValue({ title: "EXISTING ROOM" });
 
       await expect(rooms.rename(roomId, userId, newTitle)).rejects.toThrow(
-        "Room with name 'existing room' already exists."
+        "Room already exists"
       );
 
       expect(db.connect).toHaveBeenCalled();
       expect(db.collection).toHaveBeenCalledWith("rooms");
       expect(collection.findOne).toHaveBeenCalledWith({
         userId: userId,
-        title: newTitle,
+        title: "EXISTING ROOM",
+        _id: { $ne: new ObjectId(roomId) },
       });
+    });
+
+    it("should map duplicate-key races to Room already exists", async () => {
+      const roomId = "60c72b2f9b1d8b3a4c8e4d3b";
+      collection.findOne.mockResolvedValue(null);
+      collection.updateOne.mockRejectedValue(Object.assign(new Error("E11000"), { code: 11000 }));
+
+      await expect(rooms.rename(roomId, "12345", "race room")).rejects.toThrow(
+        "Room already exists"
+      );
+    });
+  });
+
+  describe("ensureIndexes", () => {
+    it("normalizes titles, removes duplicates, and creates a unique index", async () => {
+      collection.find = jest.fn().mockReturnValue({
+        toArray: jest.fn().mockResolvedValue([
+          { _id: "1", title: "Test" },
+          { _id: "2", title: "TEST" },
+        ]),
+      });
+      collection.aggregate = jest.fn().mockReturnValue({
+        toArray: jest.fn().mockResolvedValue([
+          { _id: { userId: "u1", title: "TEST" }, ids: ["a", "b"], count: 2 },
+        ]),
+      });
+      collection.createIndex = jest.fn().mockResolvedValue("userId_title_unique");
+      collection.deleteMany = jest.fn().mockResolvedValue({ deletedCount: 1 });
+      collection.updateOne.mockResolvedValue({ modifiedCount: 1 });
+
+      await rooms.ensureIndexes();
+
+      expect(collection.updateOne).toHaveBeenCalledWith(
+        { _id: "1" },
+        { $set: { title: "TEST" } }
+      );
+      expect(collection.deleteMany).toHaveBeenCalledWith({ _id: { $in: ["b"] } });
+      expect(collection.createIndex).toHaveBeenCalledWith(
+        { userId: 1, title: 1 },
+        { unique: true, name: "userId_title_unique" }
+      );
     });
   });
 

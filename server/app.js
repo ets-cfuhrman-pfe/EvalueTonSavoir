@@ -143,6 +143,8 @@ async function start() {
     await db.connect();
     db.getConnection();
     logger.info('MongoDB connection established');
+    await roomModel.ensureIndexes();
+    logger.info('Room indexes ensured');
 
     server.listen(port, () => {
       logger.info(`Server listening on port ${port}`, {

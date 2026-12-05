@@ -207,6 +207,19 @@ describe("Rooms API Integration Tests", () => {
       expect(response.body.message).toBe("Une salle avec ce nom existe déjà");
     });
 
+    it("should return 409 when a parallel create hits the unique index", async () => {
+      mockRoomsModel.roomExists.mockResolvedValue(false);
+      mockRoomsModel.create.mockRejectedValue(new Error("Room already exists"));
+
+      const response = await request(app)
+        .post("/api/room/create")
+        .set("Authorization", `Bearer ${authToken}`)
+        .send({ title: "Race Room" })
+        .expect(409);
+
+      expect(response.body.message).toBe("Une salle avec ce nom existe déjà");
+    });
+
     // Input validation tests
     it("should return 400 when title is missing", async () => {
       const response = await request(app)
