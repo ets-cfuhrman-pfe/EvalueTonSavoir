@@ -226,29 +226,16 @@ describe("Rooms", () => {
   });
 
   describe("ensureIndexes", () => {
-    it("normalizes titles, removes duplicates, and creates a unique index", async () => {
-      collection.find = jest.fn().mockReturnValue({
-        toArray: jest.fn().mockResolvedValue([
-          { _id: "1", title: "Test" },
-          { _id: "2", title: "TEST" },
-        ]),
-      });
-      collection.aggregate = jest.fn().mockReturnValue({
-        toArray: jest.fn().mockResolvedValue([
-          { _id: { userId: "u1", title: "TEST" }, ids: ["a", "b"], count: 2 },
-        ]),
-      });
+    it("creates the unique index without migrating legacy room data", async () => {
+      collection.aggregate = jest.fn();
       collection.createIndex = jest.fn().mockResolvedValue("userId_title_unique");
-      collection.deleteMany = jest.fn().mockResolvedValue({ deletedCount: 1 });
-      collection.updateOne.mockResolvedValue({ modifiedCount: 1 });
 
       await rooms.ensureIndexes();
 
-      expect(collection.updateOne).toHaveBeenCalledWith(
-        { _id: "1" },
-        { $set: { title: "TEST" } }
-      );
-      expect(collection.deleteMany).toHaveBeenCalledWith({ _id: { $in: ["b"] } });
+      expect(collection.find).not.toHaveBeenCalled();
+      expect(collection.aggregate).not.toHaveBeenCalled();
+      expect(collection.updateOne).not.toHaveBeenCalled();
+      expect(collection.deleteMany).not.toHaveBeenCalled();
       expect(collection.createIndex).toHaveBeenCalledWith(
         { userId: 1, title: 1 },
         { unique: true, name: "userId_title_unique" }

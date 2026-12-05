@@ -14,35 +14,6 @@ class Rooms
     await this.db.connect();
     const roomsCollection = this.db.getConnection().collection("rooms");
 
-    // Normalize legacy titles so uniqueness is case-insensitive per teacher.
-    const rooms = await roomsCollection.find({}, { projection: { title: 1 } }).toArray();
-    for (const room of rooms) {
-      const normalizedTitle = typeof room.title === "string" ? room.title.toUpperCase().trim() : "";
-      if (room.title !== normalizedTitle) {
-        await roomsCollection.updateOne({ _id: room._id }, { $set: { title: normalizedTitle } });
-      }
-    }
-
-    // Keep the oldest room when duplicates already exist for the same teacher + title.
-    const duplicates = await roomsCollection.aggregate([
-      {
-        $group: {
-          _id: { userId: "$userId", title: "$title" },
-          ids: { $push: "$_id" },
-          count: { $sum: 1 },
-        },
-      },
-      { $match: { count: { $gt: 1 } } },
-    ]).toArray();
-
-    for (const duplicate of duplicates) {
-      const sortedIds = [...duplicate.ids].sort((a, b) => String(a).localeCompare(String(b)));
-      const [, ...extraIds] = sortedIds;
-      if (extraIds.length) {
-        await roomsCollection.deleteMany({ _id: { $in: extraIds } });
-      }
-    }
-
     await roomsCollection.createIndex(
       { userId: 1, title: 1 },
       { unique: true, name: "userId_title_unique" }

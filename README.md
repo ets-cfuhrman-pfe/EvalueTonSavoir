@@ -14,6 +14,10 @@ EvalueTonSavoir ("Check What You Know") is an open-source and self-hosted platfo
 * **GIFT Compatibility**: Easily create quizzes using the GIFT format, enabling seamless integration with other learning systems.
 * **Minimalist and Efficient**: A bare-bones approach to ensure simplicity and ease of use, focusing on the essentials of learning.
 
+## Upgrading room titles
+
+For an existing database that has never run room title normalization, pause backend writes and run `npm run migrate:room-titles` from `server` with the target database's `MONGO_URI` and `MONGO_DATABASE` before starting the upgraded backend. The migration trims and uppercases room titles, keeps the oldest room ID when titles collide for the same teacher, and creates the unique index. The command can be rerun after an interruption. New databases create the index on startup.
+
 ## Contribution
 
 Currently, there is no established model for contributions. If you notice something missing or think an improvement is possible, feel free to open an issue and/or a PR.
