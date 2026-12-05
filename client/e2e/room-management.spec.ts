@@ -274,7 +274,6 @@ test.describe('Room management', () => {
     });
 
     test('join by name fails when duplicate titles exist, roomId join still works', async ({
-        page,
         browser,
         baseURL,
         roomApi,
@@ -282,17 +281,10 @@ test.describe('Room management', () => {
         test.setTimeout(TIMEOUTS.QUIZ_CREATE_WORKFLOW);
 
         const first = await roomApi.provisionRoom('DUPN');
-        // API rejects duplicate titles; seed a colliding document so join-by-name hits the ambiguity path.
-        const ownerResponse = await page.request.get(`${roomApi.api}/room/getUserRooms`, {
-            headers: roomApi.headers,
-        });
-        await expect(ownerResponse).toBeOK();
-        const { data: rooms } = await ownerResponse.json() as { data: { _id: string; title: string; userId: string }[] };
-        const ownerRoom = rooms.find((room) => room._id === first.roomId);
-        expect(ownerRoom?.userId).toBeTruthy();
-
+        const seededId = randomBytes(12).toString('hex');
+        const otherOwnerId = randomBytes(12).toString('hex');
         const { execFileSync } = await import('node:child_process');
-        const mongoOutput = execFileSync(
+        const runMongo = (script: string) => execFileSync(
             'docker',
             [
                 'exec',
@@ -301,16 +293,18 @@ test.describe('Room management', () => {
                 'evaluetonsavoir',
                 '--quiet',
                 '--eval',
-                `const r = db.rooms.insertOne({ title: '${first.room}', userId: '${ownerRoom!.userId}', created_at: new Date() }); print(r.insertedId);`,
+                script,
             ],
             { encoding: 'utf8' },
-        ).trim();
-        const seededId = (mongoOutput.match(/[a-f0-9]{24}/i) || [])[0];
-        expect(seededId, `Unexpected mongosh insert output: ${mongoOutput}`).toBeTruthy();
+        );
+
+        const seededRoomFilter = `{ _id: ObjectId('${seededId}'), userId: '${otherOwnerId}' }`;
 
         const ambiguousStudent = await browser.newPage({ baseURL });
         const preciseStudent = await browser.newPage({ baseURL });
         try {
+            // Room titles are unique per owner, so two owners can have the same title.
+            runMongo(`db.rooms.insertOne({ ...${seededRoomFilter}, title: ${JSON.stringify(first.room)}, created_at: new Date() })`);
             await ambiguousStudent.goto(`/student/join-room?roomName=${encodeURIComponent(first.room)}`);
             await ambiguousStudent.getByPlaceholder(/nom d.utilisateur/i).fill('Ambiguous');
             await ambiguousStudent.getByRole('button', { name: 'Rejoindre avec QR Code', exact: true }).click();
@@ -323,10 +317,11 @@ test.describe('Room management', () => {
                 preciseStudent.getByText('En attente que le professeur lance le questionnaire...'),
             ).toBeVisible({ timeout: TIMEOUTS.ELEMENT_VISIBLE });
         } finally {
-            await page.request.delete(`${roomApi.api}/room/delete/${seededId}`, {
-                headers: roomApi.headers,
-            });
-            await Promise.all([ambiguousStudent.close(), preciseStudent.close()]);
+            try {
+                runMongo(`db.rooms.deleteOne(${seededRoomFilter})`);
+            } finally {
+                await Promise.all([ambiguousStudent.close(), preciseStudent.close()]);
+            }
         }
     });
 
