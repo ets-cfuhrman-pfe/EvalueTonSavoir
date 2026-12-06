@@ -169,10 +169,6 @@ const setupWebsocket = (io, { rooms, verifyToken = token => jwt.verify(token, pr
           sendRoomState(room);
           return;
         }
-        if (room.deleting) {
-          socket.emit('create-failure', 'Vous ne pouvez pas ouvrir cette salle.');
-          return;
-        }
         if (resumeOnly && (!room.quiz || room.quizId !== quizId)) {
           releaseRoom(room);
           socket.emit('create-failure', `Le quiz de la salle ${room.title} n’est plus en cours.`);
