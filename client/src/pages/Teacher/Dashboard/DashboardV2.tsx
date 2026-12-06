@@ -288,7 +288,7 @@ const DashboardV2: React.FC<{ headerRoomSlot?: HTMLDivElement | null }> = ({ hea
                 }
             } catch (error) {
                 console.error('Error deleting room:', error);
-                alert('Erreur lors de la suppression de la salle');
+                alert(error instanceof Error ? error.message : 'Erreur lors de la suppression de la salle');
             }
         }
     };

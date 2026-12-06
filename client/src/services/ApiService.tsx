@@ -1222,21 +1222,14 @@ public async login(email: string, password: string): Promise<any> {
             const url: string = this.constructRequestUrl(`/room/delete/${roomId}`);
             const headers = this.constructRequestHeaders();
 
-            const result: AxiosResponse = await axios.delete(url, { headers });
-
-            if (result.status !== 200) {
-                throw new Error(`La suppression de la salle a échoué. Status: ${result.status}`);
-            }
-
+            await axios.delete(url, { headers });
             return `Salle supprimée avec succès.`;
         } catch (error) {
-            console.log("Error details: ", error);
-            if (axios.isAxiosError(error)) {
-                const err = error as AxiosError;
-                const data = err.response?.data as { message?: string; error?: string } | undefined;
-                return data?.message || data?.error || 'Erreur serveur inconnue lors de la suppression de la salle.';
+            if (axios.isAxiosError<{ message?: string; error?: string }>(error)) {
+                const data = error.response?.data;
+                throw new Error(data?.message || data?.error || 'Erreur serveur inconnue lors de la suppression de la salle.');
             }
-            return `Une erreur inattendue s'est produite.`;
+            throw error;
         }
     }
 

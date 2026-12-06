@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import axios, { AxiosError } from 'axios';
 import '@testing-library/jest-dom';
 import DashboardV2 from '../../../../pages/Teacher/Dashboard/DashboardV2';
 import ApiService from '../../../../services/ApiService';
@@ -271,6 +272,32 @@ describe('DashboardV2 Component', () => {
   });
 
   describe('Room Management', () => {
+    test('shows the server rejection and keeps a room that became active before deletion', async () => {
+      const message = 'Terminez le quiz avant de supprimer cette salle.';
+      const actualApiService = jest.requireActual<{ default: typeof ApiService }>('../../../../services/ApiService').default;
+      mockApiService.deleteRoom.mockImplementationOnce(roomId => actualApiService.deleteRoom(roomId));
+      mockConfirm.mockReturnValueOnce(true);
+      const response = Object.assign(new AxiosError('Request failed with status code 409'), {
+        response: { status: 409, data: { message } },
+      });
+      const deleteRequest = jest.spyOn(axios, 'delete').mockRejectedValueOnce(response);
+
+      try {
+        renderComponent();
+        const room = await screen.findByRole('button', { name: 'Salle 1' });
+        const roomRow = room.closest('li')!;
+        mockApiService.getUserRooms.mockClear();
+        fireEvent.click(within(roomRow).getByRole('button', { name: 'supprimer' }));
+
+        await waitFor(() => expect(mockAlert).toHaveBeenCalledWith(message));
+        expect(deleteRequest).toHaveBeenCalledWith(expect.stringMatching(/\/room\/delete\/room1$/), expect.anything());
+        expect(mockApiService.getUserRooms).not.toHaveBeenCalled();
+        expect(room).toBeInTheDocument();
+      } finally {
+        deleteRequest.mockRestore();
+      }
+    });
+
     test('should open room creation dialog when selecting "Nouvelle salle"', async () => {
       renderComponent();
 
