@@ -94,7 +94,7 @@ logger.info(`Environment: ${process.env.NODE_ENV} (${isDev ? 'dev' : 'prod'})`);
 const io = configureServer(server, isDev);
 logger.info(`Server configured with cors.origin: ${io.opts.cors.origin} and secure: ${io.opts.secure}`);
 
-setupWebsocket(io);
+roomsControllerInstance.liveRooms = setupWebsocket(io, { rooms: roomModel });
 logger.info(`Websocket setup with on() listeners`);
 
 // Apply logging middleware early in the stack
@@ -143,6 +143,8 @@ async function start() {
     await db.connect();
     db.getConnection();
     logger.info('MongoDB connection established');
+    await roomModel.ensureIndexes();
+    logger.info('Room indexes ensured');
 
     server.listen(port, () => {
       logger.info(`Server listening on port ${port}`, {

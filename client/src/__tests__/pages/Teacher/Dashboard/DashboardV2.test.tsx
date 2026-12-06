@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import axios, { AxiosError } from 'axios';
 import '@testing-library/jest-dom';
 import DashboardV2 from '../../../../pages/Teacher/Dashboard/DashboardV2';
 import ApiService from '../../../../services/ApiService';
@@ -251,9 +252,9 @@ describe('DashboardV2 Component', () => {
     test('should display room selector with fetched rooms', async () => {
       renderComponent();
 
-      // Check that the active room is displayed in the header
+      // Active room appears in the header selector and the expanded sidebar list
       await waitFor(() => {
-        expect(screen.getByText('Salle 2')).toBeInTheDocument(); // Last room should be selected
+        expect(screen.getAllByText('Salle 2').length).toBeGreaterThan(0); // Last room should be selected
       });
     });
 
@@ -271,13 +272,38 @@ describe('DashboardV2 Component', () => {
   });
 
   describe('Room Management', () => {
+    test('shows the server rejection and keeps a room that became active before deletion', async () => {
+      const message = 'Terminez le quiz avant de supprimer cette salle.';
+      const actualApiService = jest.requireActual<{ default: typeof ApiService }>('../../../../services/ApiService').default;
+      mockApiService.deleteRoom.mockImplementationOnce(roomId => actualApiService.deleteRoom(roomId));
+      mockConfirm.mockReturnValueOnce(true);
+      const response = Object.assign(new AxiosError('Request failed with status code 409'), {
+        response: { status: 409, data: { message } },
+      });
+      const deleteRequest = jest.spyOn(axios, 'delete').mockRejectedValueOnce(response);
+
+      try {
+        renderComponent();
+        const room = await screen.findByRole('button', { name: 'Salle 1' });
+        const roomRow = room.closest('li')!;
+        mockApiService.getUserRooms.mockClear();
+        fireEvent.click(within(roomRow).getByRole('button', { name: 'supprimer' }));
+
+        await waitFor(() => expect(mockAlert).toHaveBeenCalledWith(message));
+        expect(deleteRequest).toHaveBeenCalledWith(expect.stringMatching(/\/room\/delete\/room1$/), expect.anything());
+        expect(mockApiService.getUserRooms).not.toHaveBeenCalled();
+        expect(room).toBeInTheDocument();
+      } finally {
+        deleteRequest.mockRestore();
+      }
+    });
+
     test('should open room creation dialog when selecting "Nouvelle salle"', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -293,10 +319,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -322,10 +347,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -348,10 +372,9 @@ describe('DashboardV2 Component', () => {
     test('should select room and update localStorage', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Find and click the room select to open dropdown
@@ -683,33 +706,18 @@ describe('DashboardV2 Component', () => {
   });
 
   describe('Search Functionality', () => {
-    test('should toggle search visibility when clicking search icon', async () => {
+    test('should show search input by default', async () => {
       renderComponent();
 
       await waitFor(() => {
-        const searchIcon = screen.getByTestId('search-toggle-icon');
-        fireEvent.click(searchIcon);
+        expect(screen.getByPlaceholderText('Rechercher un quiz')).toBeInTheDocument();
       });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
-      expect(searchInput).toBeInTheDocument();
-
-      // Click the search icon in the input field to hide
-      const closeIcon = screen.getByTestId('search-close-icon');
-      fireEvent.click(closeIcon);
-
-      expect(screen.queryByPlaceholderText('Rechercher un quiz')).not.toBeInTheDocument();
     });
 
     test('should filter quizzes based on search term', async () => {
       renderComponent();
 
-      await waitFor(() => {
-        const searchIcon = screen.getByTestId('SearchIcon');
-        fireEvent.click(searchIcon);
-      });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
+      const searchInput = await screen.findByPlaceholderText('Rechercher un quiz');
       fireEvent.change(searchInput, { target: { value: 'Mathématiques' } });
 
       await waitFor(() => {
@@ -722,12 +730,7 @@ describe('DashboardV2 Component', () => {
     test('should show all quizzes when search term is empty', async () => {
       renderComponent();
 
-      await waitFor(() => {
-        const searchIcon = screen.getByTestId('SearchIcon');
-        fireEvent.click(searchIcon);
-      });
-
-      const searchInput = screen.getByPlaceholderText('Rechercher un quiz');
+      const searchInput = await screen.findByPlaceholderText('Rechercher un quiz');
       fireEvent.change(searchInput, { target: { value: 'Mathématiques' } });
       fireEvent.change(searchInput, { target: { value: '' } });
 
@@ -784,10 +787,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -860,10 +862,9 @@ describe('DashboardV2 Component', () => {
     test('should close room creation dialog on cancel', async () => {
       renderComponent();
 
-      // First expand the room options section
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       // Click the "Nouvelle salle" button
@@ -1221,7 +1222,7 @@ describe('DashboardV2 Component', () => {
         const displayedRoomNames = roomMenuItems.map(item => item.textContent?.trim()).filter(Boolean);
         const expectedOrder = ['Alpha Room', 'Beta Room', 'Gamma Room', 'Zebra Room'];
         
-        expect(displayedRoomNames).toEqual(expectedOrder);
+        expect(displayedRoomNames).toEqual(expectedOrder.map(name => `${name} En attente`));
       });
     });
 
@@ -1243,10 +1244,9 @@ describe('DashboardV2 Component', () => {
 
       renderComponent();
 
-      // Expand rooms section and create new room
+      // Room list is expanded by default
       await waitFor(() => {
-        const roomsButton = screen.getByText('Salles');
-        fireEvent.click(roomsButton);
+        expect(screen.getByText('Nouvelle salle')).toBeInTheDocument();
       });
 
       const newRoomButton = screen.getByText('Nouvelle salle');
@@ -1276,7 +1276,7 @@ describe('DashboardV2 Component', () => {
         const displayedRoomNames = roomMenuItems.map(item => item.textContent?.trim()).filter(Boolean);
         const expectedOrder = ['Alpha Room', 'Beta Room', 'DELTA ROOM', 'Gamma Room', 'Zebra Room'];
         
-        expect(displayedRoomNames).toEqual(expectedOrder);
+        expect(displayedRoomNames).toEqual(expectedOrder.map(name => `${name} En attente`));
       });
     });
   });

@@ -172,6 +172,11 @@ describe('ManageRoomV2 Component', () => {
     );
   };
 
+  const acceptRoom = () => {
+    const callback = mockSocket.on.mock.calls.find(([event]) => event === 'create-success')?.[1];
+    act(() => callback('ROOM 1'));
+  };
+
   describe('Initial Rendering and Authentication', () => {
     test('should redirect to login if not authenticated', async () => {
       mockApiService.isLoggedIn.mockReturnValue(false);
@@ -311,6 +316,57 @@ describe('ManageRoomV2 Component', () => {
   });
 
   describe('WebSocket Integration', () => {
+    test('attempts a normal launch without a room status snapshot and handles a busy-room rejection', async () => {
+      mockApiService.getToken.mockReturnValueOnce('teacher-token').mockReturnValueOnce('teacher-token');
+      mockWebSocketService.watchRooms.mockReturnValueOnce(jest.fn());
+      renderComponent();
+
+      await screen.findByRole('combobox');
+      expect(mockWebSocketService.watchRooms).toHaveBeenCalled();
+      const launchButtons = screen.getAllByRole('button', { name: 'Lancer le quiz' });
+      launchButtons.forEach(button => expect(button).toBeEnabled());
+      fireEvent.click(launchButtons[0]);
+
+      const connect = mockSocket.on.mock.calls.find(([event]) => event === 'connect')?.[1];
+      act(() => connect());
+      expect(mockWebSocketService.createRoom).toHaveBeenCalledWith({
+        roomId: 'room1', quizId: 'quiz1', resumeOnly: false,
+      });
+
+      const createFailure = mockSocket.on.mock.calls.find(([event]) => event === 'create-failure')?.[1];
+      act(() => createFailure('Un quiz est déjà en cours dans cette salle.', 'room-busy'));
+      expect(await screen.findByRole('status')).toHaveTextContent('Un quiz est déjà en cours dans cette salle.');
+      expect(screen.queryByRole('dialog', { name: 'Remplacer le quiz en cours ?' })).not.toBeInTheDocument();
+    });
+
+    test('should confirm replacement of an explicitly selected active room while another room is idle', async () => {
+      mockApiService.getToken.mockReturnValueOnce('teacher-token');
+      mockWebSocketService.watchRooms.mockImplementationOnce((_url, _token, onSnapshot) => {
+        onSnapshot([{ roomId: 'room2', quizId: 'old-quiz', quizTitle: 'Existing quiz', launchId: 'old-launch', participantCount: 1 }]);
+        return jest.fn();
+      });
+      renderComponent();
+
+      const roomSelect = await screen.findByRole('combobox');
+      expect(screen.getByRole('option', { name: 'Room 2 (quiz en cours)' })).toBeEnabled();
+      fireEvent.change(roomSelect, { target: { value: 'room2' } });
+      expect(roomSelect).toHaveValue('room2');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Lancer le quiz' })[0]);
+
+      const dialog = await screen.findByRole('dialog', { name: 'Remplacer le quiz en cours ?' });
+      expect(within(dialog).getByText(/Existing quiz.*Room 2/)).toBeInTheDocument();
+      expect(mockWebSocketService.connect).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
+
+      const connect = mockSocket.on.mock.calls.find(([event]) => event === 'connect')?.[1];
+      expect(connect).toBeDefined();
+      act(() => connect());
+      expect(mockWebSocketService.createRoom).toHaveBeenCalledWith({
+        roomId: 'room2', quizId: 'quiz1', resumeOnly: false,
+        replacement: expect.objectContaining({ expectedLaunchId: 'old-launch' }),
+      });
+    });
+
     test('should create WebSocket room on launch', async () => {
       renderComponent();
 
@@ -338,7 +394,9 @@ describe('ManageRoomV2 Component', () => {
       }
 
       await waitFor(() => {
-        expect(mockWebSocketService.createRoom).toHaveBeenCalled();
+        expect(mockWebSocketService.createRoom).toHaveBeenCalledWith({
+          roomId: 'room1', quizId: 'quiz1', resumeOnly: false,
+        });
       });
     });
 
@@ -391,7 +449,7 @@ describe('ManageRoomV2 Component', () => {
         userJoinedCallback(new Student('John Doe', 'student1', 'TestRoom'));
       }
 
-      jest.runAllTimers();
+      acceptRoom();
 
       await waitFor(() => {
         expect(screen.getByText(/0 \/ 1 ont répondu/)).toBeInTheDocument();
@@ -418,7 +476,7 @@ describe('ManageRoomV2 Component', () => {
         fireEvent.click(launchButton);
       });
 
-      // Simulate the connect event and wait for auto-launch
+      // The quiz starts once the server confirms the room was opened.
       const connectCallback = mockSocket.on.mock.calls.find(
         call => call[0] === 'connect'
       )?.[1];
@@ -426,6 +484,8 @@ describe('ManageRoomV2 Component', () => {
       if (connectCallback) {
         connectCallback();
       }
+
+      acceptRoom();
 
       await waitFor(() => {
         expect(mockWebSocketService.nextQuestion).toHaveBeenCalledWith(
@@ -454,7 +514,7 @@ describe('ManageRoomV2 Component', () => {
         fireEvent.click(launchButton);
       });
 
-      // Simulate the connect event and wait for auto-launch
+      // The quiz starts once the server confirms the room was opened.
       const connectCallback = mockSocket.on.mock.calls.find(
         call => call[0] === 'connect'
       )?.[1];
@@ -462,6 +522,8 @@ describe('ManageRoomV2 Component', () => {
       if (connectCallback) {
         connectCallback();
       }
+
+      acceptRoom();
 
       await waitFor(() => {
         expect(mockWebSocketService.launchStudentModeQuiz).toHaveBeenCalled();
@@ -480,19 +542,17 @@ describe('ManageRoomV2 Component', () => {
       });
     });
 
-    test('should prevent launching when no room is selected', async () => {
+    test('should fall back to the first idle room when no room is selected', async () => {
+      localStorageMock.getItem.mockReturnValue(null);
       renderComponent();
 
-      await waitFor(() => {
-        const roomSelect = screen.getByRole('combobox');
-        fireEvent.change(roomSelect, { target: { value: '' } });
-      });
-
-      // Wait for the button to be disabled when no room is selected
-      await waitFor(() => {
-        const launchButton = screen.getAllByText('Lancer le quiz')[0];
-        expect(launchButton).toBeDisabled();
-      });
+      const roomSelect = await screen.findByRole('combobox');
+      expect(roomSelect).toHaveValue('room1');
+      fireEvent.change(roomSelect, { target: { value: 'room2' } });
+      expect(roomSelect).toHaveValue('room2');
+      fireEvent.change(roomSelect, { target: { value: '' } });
+      expect(roomSelect).toHaveValue('room1');
+      expect(screen.getAllByRole('button', { name: 'Lancer le quiz' })[0]).toBeEnabled();
     });
 
     test('should handle invalid room selection', async () => {
@@ -687,9 +747,7 @@ describe('ManageRoomV2 Component', () => {
 
       expect(mockWebSocketService.connect).toHaveBeenCalled();
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       await screen.findByTestId('question-display-v2');
 
@@ -756,9 +814,7 @@ describe('ManageRoomV2 Component', () => {
         });
       }
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       await screen.findByTestId('question-display-v2');
 
@@ -797,9 +853,7 @@ describe('ManageRoomV2 Component', () => {
         userJoinedCallback({ id: 'student3', name: 'Bob', room: 'TestRoom', answers: [], isConnected: true }); // No answer yet
       }
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       // Should show that 2 out of 3 students answered
       await waitFor(() => {
@@ -828,9 +882,7 @@ describe('ManageRoomV2 Component', () => {
       }
 
       // Initially no students
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       // Add one student who already has answered the current question (question 2)
       const userJoinedCallback = mockSocket.on.mock.calls.find(
@@ -868,9 +920,7 @@ describe('ManageRoomV2 Component', () => {
       const launchButtons = screen.getAllByText('Lancer le quiz');
       fireEvent.click(launchButtons[0]);
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       const userJoinedCallback = mockSocket.on.mock.calls.find(
         (call) => call[0] === 'user-joined'
@@ -1072,9 +1122,7 @@ describe('ManageRoomV2 Component', () => {
       const launchButtons = screen.getAllByText('Lancer le quiz');
       fireEvent.click(launchButtons[0]);
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       await screen.findByTestId('question-display-v2');
     }
@@ -1180,9 +1228,7 @@ describe('ManageRoomV2 Component', () => {
       const launchButtons = screen.getAllByText('Lancer le quiz');
       fireEvent.click(launchButtons[0]);
 
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      acceptRoom();
 
       await screen.findByTestId('question-display-v2');
     };
