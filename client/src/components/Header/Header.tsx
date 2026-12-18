@@ -12,13 +12,15 @@ interface HeaderProps {
     isTeacherAuthenticated: boolean;
     isAdmin: boolean;
     handleLogout: () => void;
+    roomSlotRef?: React.Ref<HTMLDivElement>;
 }
 
 const Header: React.FC<HeaderProps> = ({ 
     isLoggedIn, 
     isTeacherAuthenticated,
     isAdmin,
-    handleLogout
+    handleLogout,
+    roomSlotRef,
 }) => {
     const navigate = useNavigate();
     const location = useLocation();
@@ -68,7 +70,8 @@ const Header: React.FC<HeaderProps> = ({
                 )}
 
                 {/* Navigation Items */}
-                <div className="d-flex align-items-center ms-auto flex-shrink-0 gap-2">
+                <div className="d-flex align-items-center ms-auto gap-2 flex-wrap justify-content-end">
+                    {roomSlotRef && <div ref={roomSlotRef} className="flex-shrink-0 me-sm-2" />}
                     {isTeacherAuthenticated && (
                         <Link to="/teacher/dashboard" className="text-decoration-none">
                             <button 

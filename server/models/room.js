@@ -1,5 +1,8 @@
 const ObjectId = require("mongodb").ObjectId;
 
+const isDuplicateKeyError = (error) =>
+  error?.code === 11000 || error?.code === 11001;
+
 class Rooms 
 {
   constructor(db) 
@@ -7,12 +10,24 @@ class Rooms
     this.db = db;
   }
 
+  async ensureIndexes() {
+    await this.db.connect();
+    const roomsCollection = this.db.getConnection().collection("rooms");
+
+    await roomsCollection.createIndex(
+      { userId: 1, title: 1 },
+      { unique: true, name: "userId_title_unique" }
+    );
+  }
+
   async create(title, userId) {
     if (!title || !userId) {
       throw new Error("Missing required parameter(s)");
     }
 
-    const exists = await this.roomExists(title, userId);
+    const normalizedTitle = title.toUpperCase().trim();
+
+    const exists = await this.roomExists(normalizedTitle, userId);
     if (exists) {
       throw new Error("Room already exists");
     }
@@ -23,13 +38,19 @@ class Rooms
 
     const newRoom = {
       userId: userId,
-      title: title,
+      title: normalizedTitle,
       created_at: new Date(),
     };
 
-    const result = await roomsCollection.insertOne(newRoom);
-
-    return result.insertedId;
+    try {
+      const result = await roomsCollection.insertOne(newRoom);
+      return result.insertedId;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new Error("Room already exists");
+      }
+      throw error;
+    }
   }
 
   async getUserRooms(userId) 
@@ -46,6 +67,10 @@ class Rooms
 
   async getOwner(roomId) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return null;
+    }
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
@@ -55,7 +80,7 @@ class Rooms
       _id: ObjectId.createFromHexString(roomId),
     });
 
-    return room.userId;
+    return room ? room.userId : null;
   }
 
   async getContent(roomId) 
@@ -73,8 +98,20 @@ class Rooms
     return result;
   }
 
+  async findByTitle(title) {
+    await this.db.connect();
+    // Join links may arrive lowercase; titles are always stored uppercase.
+    const normalizedTitle = typeof title === "string" ? title.toUpperCase().trim() : title;
+    if (!normalizedTitle) return [];
+    return this.db.getConnection().collection('rooms').find({ title: normalizedTitle }).limit(2).toArray();
+  }
+
   async delete(roomId) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return false;
+    }
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
@@ -91,27 +128,41 @@ class Rooms
 
   async rename(roomId, userId, newTitle) 
   {
+    if (!ObjectId.isValid(roomId)) {
+      return false;
+    }
+
+    const normalizedTitle = newTitle.toUpperCase().trim();
+
     await this.db.connect();
     const conn = this.db.getConnection();
 
     const roomsCollection = conn.collection("rooms");
 
     const existingRoom = await roomsCollection.findOne({
-      title: newTitle,
+      title: normalizedTitle,
       userId: userId,
+      _id: { $ne: ObjectId.createFromHexString(roomId) },
     });
 
     if (existingRoom)
-      throw new Error(`Room with name '${newTitle}' already exists.`);
+      throw new Error("Room already exists");
 
-    const result = await roomsCollection.updateOne(
-      { _id: ObjectId.createFromHexString(roomId), userId: userId },
-      { $set: { title: newTitle } }
-    );
+    try {
+      const result = await roomsCollection.updateOne(
+        { _id: ObjectId.createFromHexString(roomId), userId: userId },
+        { $set: { title: normalizedTitle } }
+      );
 
-    if (result.modifiedCount != 1) return false;
+      if (result.matchedCount !== 1) return false;
 
-    return true;
+      return true;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new Error("Room already exists");
+      }
+      throw error;
+    }
   }
 
   async roomExists(title, userId) 
@@ -121,7 +172,7 @@ class Rooms
       await this.db.connect();
       const conn = this.db.getConnection();
       const existingRoom = await conn.collection("rooms").findOne({
-        title: title.toUpperCase(),
+        title: title.toUpperCase().trim(),
         userId: userId,
       });
       return !!existingRoom;
@@ -129,44 +180,6 @@ class Rooms
     {
       throw new Error(`Database error (${error})`);
     }
-  }
-  async getRoomById(roomId) 
-  {
-    await this.db.connect();
-    const conn = this.db.getConnection();
-
-    const roomsCollection = conn.collection("rooms");
-
-    const room = await roomsCollection.findOne({
-      _id: ObjectId.createFromHexString(roomId),
-    });
-
-    if (!room) throw new Error(`Room ${roomId} not found`, 404);
-
-    return room;
-  }
-
-  async getRoomWithContent(roomId) 
-  {
-    const room = await this.getRoomById(roomId);
-
-    const content = await this.getContent(roomId);
-
-    return {
-      ...room,
-      content: content,
-    };
-  }
-  async getRoomTitleByUserId(userId) 
-  {
-    await this.db.connect();
-    const conn = this.db.getConnection();
-
-    const roomsCollection = conn.collection("rooms");
-
-    const rooms = await roomsCollection.find({ userId: userId }).toArray();
-
-    return rooms.map((room) => room.title);
   }
 }
 

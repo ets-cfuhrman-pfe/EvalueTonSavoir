@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 //Shared test data constants
 
@@ -160,14 +160,15 @@ export async function selectActiveRoom(page: Page): Promise<void> {
         return;
     }
 
-    const dropdownText = await roomDropdown.textContent();
+    const dropdownText = (await roomDropdown.textContent())?.trim() ?? '';
     console.log('Dropdown current text:', dropdownText);
 
-    // If the dropdown already shows a real room, nothing to do
-    const noRoomSelected =
-        !dropdownText || /aucune/i.test(dropdownText) || dropdownText.trim() === '';
-    if (!noRoomSelected) {
-        console.log('Room already selected:', dropdownText);
+    // Prefer the shared TEST room even if another leftover room is currently selected.
+    const preferredSelected =
+        dropdownText === TEST_ROOM_NAME ||
+        new RegExp(`^${TEST_ROOM_NAME}\\b`).test(dropdownText);
+    if (preferredSelected) {
+        console.log('Preferred room already selected:', dropdownText);
         return;
     }
 
@@ -185,23 +186,29 @@ export async function selectActiveRoom(page: Page): Promise<void> {
         const optionCount = await options.count();
         console.log('Number of room options:', optionCount);
 
-        let roomFound = false;
-        for (let i = 0; i < optionCount && !roomFound; i++) {
-            const optionText = await options.nth(i).textContent();
+        // Prefer an idle TEST room. Selecting a live room navigates into manage-room.
+        let preferredIndex = -1;
+        let fallbackIndex = -1;
+        for (let i = 0; i < optionCount; i++) {
+            const optionText = (await options.nth(i).textContent())?.trim() ?? '';
             console.log(`Option ${i}: ${optionText}`);
-            if (optionText && optionText.trim() === TEST_ROOM_NAME) {
-                await options.nth(i).click();
-                roomFound = true;
-                console.log(`Selected "${TEST_ROOM_NAME}" room`);
+            if (optionText === TEST_ROOM_NAME || optionText.startsWith(`${TEST_ROOM_NAME} `)) {
+                preferredIndex = i;
+                break;
+            }
+            if (fallbackIndex < 0 && optionText && !/aucune/i.test(optionText) && !/en cours/i.test(optionText)) {
+                fallbackIndex = i;
             }
         }
 
-        if (!roomFound && optionCount > 1) {
-            // Pick the first real room
-            await options.nth(1).click();
-            console.log('Selected first available room');
-        } else if (!roomFound) {
-            console.log('WARNING: No rooms available to select!');
+        if (preferredIndex >= 0) {
+            await options.nth(preferredIndex).click();
+            console.log(`Selected idle "${TEST_ROOM_NAME}" room`);
+        } else if (fallbackIndex >= 0) {
+            await options.nth(fallbackIndex).click();
+            console.log('Selected first idle available room');
+        } else {
+            console.log('WARNING: No idle rooms available to select!');
             await page.keyboard.press('Escape');
         }
     } else {
@@ -212,4 +219,148 @@ export async function selectActiveRoom(page: Page): Promise<void> {
     }
 
     await page.waitForTimeout(TIMEOUTS.SELECTION_REGISTER);
+}
+
+export async function expandRoomsSection(page: Page): Promise<void> {
+    const roomsHeading = page.getByRole('button', { name: /^Salles$/i }).first();
+    await roomsHeading.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    const createRoomBtn = page.getByTestId('create-room-btn');
+    if (!(await createRoomBtn.isVisible({ timeout: TIMEOUTS.PAGE_STABILIZE }).catch(() => false))) {
+        await roomsHeading.click();
+        await createRoomBtn.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    }
+}
+
+export async function createRoomFromDashboard(page: Page, title: string): Promise<void> {
+    await expandRoomsSection(page);
+    await page.getByTestId('create-room-btn').click();
+    const input = page.getByTestId('room-name-input');
+    await input.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    await input.fill(title);
+    await page.getByRole('button', { name: /^Créer$/i }).click();
+    await page.waitForTimeout(TIMEOUTS.ACTION_SETTLE);
+}
+
+export async function selectRoomInHeader(page: Page, roomTitle: string): Promise<void> {
+    const display = page.getByTestId('room-select-display');
+    await display.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    await display.click();
+    await page.waitForTimeout(TIMEOUTS.DROPDOWN_ANIMATION);
+    await page.getByRole('option', { name: new RegExp(`^${roomTitle}\\b`) }).click();
+    await page.waitForTimeout(TIMEOUTS.SELECTION_REGISTER);
+    await expect(display).toContainText(roomTitle);
+}
+
+export async function roomSidebarRow(page: Page, roomTitle: string) {
+    return page
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('button', { name: roomTitle, exact: true }) })
+        .first();
+}
+
+export async function joinStudentToRoom(
+    page: Page,
+    roomName: string,
+    studentName: string,
+    roomId?: string,
+): Promise<void> {
+    const params = new URLSearchParams({ roomName });
+    if (roomId) params.set('roomId', roomId);
+    await page.goto(`/student/join-room?${params}`);
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(TIMEOUTS.STUDENT_JOIN_LOAD);
+
+    const usernameInput = page.getByPlaceholder(/nom d.utilisateur/i).or(page.locator('input[placeholder*="utilisateur"]')).first();
+    await usernameInput.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    await usernameInput.fill(studentName);
+
+    const joinButton = page
+        .getByRole('button', { name: 'Rejoindre avec QR Code', exact: true })
+        .or(page.getByRole('button', { name: /^Rejoindre$/i }))
+        .first();
+    await expect(joinButton).toBeEnabled({ timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    await joinButton.click();
+}
+
+/** Confirm the busy-room replacement dialog when launching over an active quiz. */
+export async function confirmQuizReplacementIfNeeded(page: Page): Promise<void> {
+    const confirm = page.getByRole('button', { name: /^Confirmer$/i });
+    if (await confirm.isVisible({ timeout: TIMEOUTS.ACTION_SETTLE }).catch(() => false)) {
+        await confirm.click();
+        await page.waitForTimeout(TIMEOUTS.QUIZ_START);
+    }
+}
+
+/** Select a room by id on the manage-room launch page. */
+export async function selectRoomOnLaunchPage(page: Page, roomId: string): Promise<void> {
+    const roomSelect = page.getByLabel('Choisir une salle existante:').or(page.locator('select#roomSelect')).first();
+    await roomSelect.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+    await roomSelect.selectOption(roomId);
+}
+
+/** Select the shared TEST room on the manage-room launch page and return its title + id. */
+export async function selectTestRoomOnLaunchPage(page: Page): Promise<{ roomName: string; roomId: string }> {
+    const roomSelect = page.getByLabel('Choisir une salle existante:').or(page.locator('select#roomSelect')).first();
+    await roomSelect.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
+
+    const options = roomSelect.locator('option');
+    const optionCount = await options.count();
+    let selectedValue = '';
+    for (let i = 0; i < optionCount; i++) {
+        const text = ((await options.nth(i).textContent()) || '').trim();
+        const value = await options.nth(i).getAttribute('value');
+        if (value && (text === TEST_ROOM_NAME || text.startsWith(`${TEST_ROOM_NAME} `))) {
+            // Prefer an idle TEST room when duplicates exist.
+            if (!/quiz en cours/i.test(text) || !selectedValue) {
+                selectedValue = value;
+                if (!/quiz en cours/i.test(text)) break;
+            }
+        }
+    }
+    if (!selectedValue) {
+        throw new Error(`Could not find ${TEST_ROOM_NAME} room on the launch page`);
+    }
+
+    await roomSelect.selectOption(selectedValue);
+    return { roomName: TEST_ROOM_NAME, roomId: selectedValue };
+}
+
+/** Question counter shown once the live manage-room UI is active. */
+export function questionCounter(page: Page) {
+    return page.locator('.manage-room-pagination').getByText(/\d+\s*\/\s*\d+/).first();
+}
+
+export async function getTeacherApiContext(page: Page): Promise<{
+    api: string;
+    headers: { Authorization: string };
+}> {
+    const token = await page.evaluate(() => JSON.parse(localStorage.getItem('jwt') ?? '{}').token);
+    expect(token, 'Teacher login stored an API token').toBeTruthy();
+    const api = `${new URL(page.url()).origin}/api`;
+    return { api, headers: { Authorization: `Bearer ${token}` } };
+}
+
+/** Delete leftover rooms so join-by-name and launch auto-selection stay deterministic. */
+export async function wipeUserRooms(
+    page: Page,
+    api: string,
+    headers: { Authorization: string },
+    keepTitles: string[] = [],
+): Promise<void> {
+    const existingRooms = await page.request.get(`${api}/room/getUserRooms`, { headers });
+    if (!existingRooms.ok()) return;
+    const { data: rooms } = await existingRooms.json() as { data: { _id: string; title: string }[] };
+    const keep = new Set(keepTitles);
+    const keepSeen = new Set<string>();
+    await Promise.all(
+        (rooms ?? []).map((room) => {
+            if (keep.has(room.title)) {
+                if (!keepSeen.has(room.title)) {
+                    keepSeen.add(room.title);
+                    return Promise.resolve();
+                }
+            }
+            return page.request.delete(`${api}/room/delete/${room._id}`, { headers });
+        }),
+    );
 }

@@ -14,7 +14,9 @@ describe('WebSocketService', () => {
         mockSocket = {
             emit: jest.fn(),
             disconnect: jest.fn(),
-            connect: jest.fn()
+            connect: jest.fn(),
+            connected: true,
+            timeout: jest.fn().mockReturnThis(),
         };
 
         (io as jest.Mock).mockReturnValue(mockSocket);
@@ -57,7 +59,30 @@ describe('WebSocketService', () => {
         mockSocket = WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
         WebsocketService.nextQuestion({roomName, questions: mockQuestions, questionIndex: 0, isLaunch: false});
         const question = mockQuestions[0];
-        expect(mockSocket.emit).toHaveBeenCalledWith('next-question', { roomName, question });
+        expect((mockSocket.emit as jest.Mock).mock.calls).toStrictEqual([
+            ['next-question', { roomName, question }],
+        ]);
+    });
+
+    test.each([
+        [{ launchId: 'launch-1', recipientId: undefined }, { launchId: 'launch-1' }],
+        [{ launchId: undefined, recipientId: 'student-1' }, { recipientId: 'student-1' }],
+        [{ launchId: 'launch-1', recipientId: 'student-1' }, { launchId: 'launch-1', recipientId: 'student-1' }],
+    ])('quiz delivery emits only the defined metadata in %p', (delivery, expectedDelivery) => {
+        const roomName = 'testRoom';
+        const question = { question: parse('A {T}')[0] as BaseQuestion };
+        const questions = [question];
+        const quizTitle = 'Test Quiz';
+
+        WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
+        WebsocketService.nextQuestion({ roomName, questions, questionIndex: 0, isLaunch: true, quizTitle, ...delivery });
+        WebsocketService.launchStudentModeQuiz(roomName, questions, quizTitle, delivery);
+
+        expect((mockSocket.emit as jest.Mock).mock.calls).toStrictEqual([
+            ['launch-teacher-mode', { roomName, questions, quizTitle, ...expectedDelivery }],
+            ['next-question', { roomName, question, ...expectedDelivery }],
+            ['launch-student-mode', { roomName, questions, quizTitle, ...expectedDelivery }],
+        ]);
     });
 
     test('launchStudentModeQuiz should emit launch-student-mode event with correct parameters', () => {
@@ -78,16 +103,24 @@ describe('WebSocketService', () => {
         const roomName = 'testRoom';
 
         mockSocket = WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
-        WebsocketService.endQuiz(roomName);
-        expect(mockSocket.emit).toHaveBeenCalledWith('end-quiz', { roomName });
+        const onEnded = jest.fn();
+        WebsocketService.endQuiz(roomName, onEnded);
+        expect(mockSocket.emit).toHaveBeenCalledWith('end-quiz', { roomName }, expect.any(Function));
+        const [, , acknowledge] = (mockSocket.emit as jest.Mock).mock.calls[0];
+        acknowledge(null, true);
+        expect(onEnded).toHaveBeenCalledWith(true);
     });
 
-    test('joinRoom should emit join-room event with correct parameters', () => {
+    test('joinRoom should emit join-room event with uppercase room names', () => {
         const enteredRoomName = 'testRoom';
         const username = 'testUser';
 
         mockSocket = WebsocketService.connect(ENV_VARIABLES.VITE_BACKEND_URL);
         WebsocketService.joinRoom(enteredRoomName, username);
-        expect(mockSocket.emit).toHaveBeenCalledWith('join-room', { enteredRoomName, username });
+        expect(mockSocket.emit).toHaveBeenCalledWith('join-room', {
+            enteredRoomName: 'TESTROOM',
+            username,
+            roomId: undefined,
+        });
     });
 });

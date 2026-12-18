@@ -1,6 +1,10 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
     loginAsTeacher,
+    expandRoomsSection,
+    createRoomFromDashboard,
+    getTeacherApiContext,
+    wipeUserRooms,
     TIMEOUTS,
     TEST_QUIZ_NAME,
     TEST_ROOM_NAME,
@@ -128,60 +132,28 @@ test.describe('E2E Setup Check', () => {
                 console.log('Default folder exists');
             }
 
-            //Check TEST room
+            // Keep a single TEST room (duplicate titles break join-by-name).
             console.log(`Checking ${TEST_ROOM_NAME} room`);
+            const { api, headers } = await getTeacherApiContext(page);
+            await wipeUserRooms(page, api, headers, [TEST_ROOM_NAME]);
 
-            await page.screenshot({ path: 'setup-check-before-room.png' });
+            await page.goto('/teacher/dashboard');
+            await page.waitForLoadState('networkidle');
+            await expandRoomsSection(page);
 
-            const roomsSectionBtn = page.getByRole('button', { name: /salles/i }).first();
-            try {
-                const roomsExpandedAttr = await roomsSectionBtn.getAttribute('aria-expanded');
-                console.log('Rooms section expanded:', roomsExpandedAttr);
-                if (roomsExpandedAttr !== 'true') {
-                    await roomsSectionBtn.click();
-                    await page.waitForTimeout(TIMEOUTS.DROPDOWN_ANIMATION);
-                    console.log('Expanded rooms section');
-                }
-            } catch (e) {
-                console.log('Could not check rooms section state:', e);
-            }
-
-            let testRoomExists = false;
-            try {
-                testRoomExists = await page
-                    .locator('li')
-                    .filter({ hasText: new RegExp(`^${TEST_ROOM_NAME}$`) })
-                    .first()
-                    .isVisible({ timeout: TIMEOUTS.ELEMENT_OPTIONAL });
-            } catch {
-                testRoomExists = false;
-            }
+            let testRoomExists = await page
+                .getByRole('button', { name: TEST_ROOM_NAME, exact: true })
+                .first()
+                .isVisible({ timeout: TIMEOUTS.ELEMENT_OPTIONAL })
+                .catch(() => false);
             console.log(`${TEST_ROOM_NAME} room exists:`, testRoomExists);
 
             if (!testRoomExists) {
                 console.log(`Creating ${TEST_ROOM_NAME} room...`);
-
-                let createRoomBtn = page.locator('[data-testid="create-room-btn"]');
-                if (!(await createRoomBtn.isVisible({ timeout: TIMEOUTS.PAGE_STABILIZE }).catch(() => false))) {
-                    console.log('data-testid not found, trying text selector');
-                    createRoomBtn = page.getByRole('button', { name: /nouvelle salle/i }).first();
-                }
-                await createRoomBtn.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
-                await createRoomBtn.click();
-                await page.waitForTimeout(TIMEOUTS.DROPDOWN_ANIMATION);
-
-                await page.screenshot({ path: 'setup-check-room-create-clicked.png' });
-
-                let roomInput = page.locator('[data-testid="room-name-input"]');
-                if (!(await roomInput.isVisible({ timeout: TIMEOUTS.ACTION_SETTLE }).catch(() => false))) {
-                    roomInput = page.getByPlaceholder(/nom de la salle/i).first();
-                }
-                await roomInput.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_OPTIONAL });
-                await roomInput.fill(TEST_ROOM_NAME);
-
-                await page.getByRole('button', { name: /cr[eé]er/i }).first().click();
-
-                await page.waitForTimeout(TIMEOUTS.ACTION_SETTLE);
+                await createRoomFromDashboard(page, TEST_ROOM_NAME);
+                await expect(page.getByRole('button', { name: TEST_ROOM_NAME, exact: true })).toBeVisible({
+                    timeout: TIMEOUTS.ELEMENT_VISIBLE,
+                });
                 console.log(`${TEST_ROOM_NAME} room created`);
             } else {
                 console.log(`${TEST_ROOM_NAME} room exists`);
@@ -209,46 +181,36 @@ test.describe('E2E Setup Check', () => {
             if (!testQuizExists) {
                 console.log(`Creating ${TEST_QUIZ_NAME}`);
 
-                const newQuizBtn = page.getByRole('button', { name: /nouveau quiz/i }).first();
-                await newQuizBtn.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_VISIBLE });
-                await newQuizBtn.click();
-                await page.waitForTimeout(TIMEOUTS.QUIZ_START);
+                const token = await page.evaluate(() => JSON.parse(localStorage.getItem('jwt') ?? '{}').token);
+                expect(token).toBeTruthy();
+                const api = `${new URL(page.url()).origin}/api`;
+                const headers = { Authorization: `Bearer ${token}` };
+
+                const foldersResponse = await page.request.get(`${api}/folder/getUserFolders`, { headers });
+                await expect(foldersResponse).toBeOK();
+                const { data: folders } = await foldersResponse.json() as { data: { _id: string; title: string }[] };
+                const defaultFolder =
+                    folders.find((folder) => folder.title === DEFAULT_FOLDER_NAME) ?? folders[0];
+                expect(defaultFolder?._id, 'A folder is required to create TESTQUIZ').toBeTruthy();
+
+                const quizResponse = await page.request.post(`${api}/quiz/create`, {
+                    headers,
+                    data: {
+                        folderId: defaultFolder._id,
+                        title: TEST_QUIZ_NAME,
+                        content: [
+                            'Two plus two is four. {TRUE}',
+                            'Three is even. {FALSE}',
+                        ],
+                    },
+                });
+                await expect(quizResponse).toBeOK();
+
+                await page.goto('/teacher/dashboard');
                 await page.waitForLoadState('networkidle');
-
-                const titleInput = page.getByPlaceholder(/titre/i).first();
-                await titleInput.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_OPTIONAL });
-                await titleInput.fill(TEST_QUIZ_NAME);
-
-                // Select folder from MUI combobox
-                const folderSelect = page.locator('[role="combobox"]').first();
-                await folderSelect.click();
-                await page.waitForTimeout(TIMEOUTS.SELECTION_REGISTER);
-
-                const folderOption = page
-                    .locator('[role="option"]')
-                    .filter({ hasText: new RegExp(DEFAULT_FOLDER_NAME, 'i') })
-                    .first();
-                if (await folderOption.isVisible({ timeout: TIMEOUTS.PAGE_STABILIZE }).catch(() => false)) {
-                    await folderOption.click();
-                } else {
-                    // Skip the placeholder option and pick the firstfolder
-                    await page.locator('[role="option"]').nth(1).click();
-                }
-                await page.waitForTimeout(TIMEOUTS.SELECTION_REGISTER);
-
-                const giftEditor = page.locator('textarea').first();
-                await giftEditor.waitFor({ state: 'visible', timeout: TIMEOUTS.ELEMENT_OPTIONAL });
-                await giftEditor.fill('::Q1:: What is 1+1? {=2}');
-                await page.keyboard.press('Tab');
-                await page.waitForTimeout(TIMEOUTS.SELECTION_REGISTER);
-
-                await page.getByRole('button', { name: /enregistrer/i }).first().click();
-                await page.waitForTimeout(TIMEOUTS.QUIZ_START);
-
-                await page.locator('button, a').filter({ hasText: /retour/i }).first().click();
-                await page.waitForURL(/\/dashboard/);
-                await page.waitForTimeout(TIMEOUTS.ACTION_SETTLE);
-
+                await expect(page.locator('.quiz').filter({ hasText: TEST_QUIZ_NAME })).toBeVisible({
+                    timeout: TIMEOUTS.QUIZ_LIST,
+                });
                 console.log(`${TEST_QUIZ_NAME} created`);
             } else {
                 console.log(`${TEST_QUIZ_NAME} exists`);
